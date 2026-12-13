@@ -4,13 +4,20 @@ import rateLimit from "express-rate-limit";
 import RedisStore from "rate-limit-redis";
 import { getRedis } from "../config/redis.mjs";
 
+export function parseRateLimitNumber(envVar, fallback) {
+  const raw = process.env[envVar];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 // =======================
 // Default Rate Limit Settings
 // =======================
 const DEFAULTS = {
-  windowMs: 60 * 1000, // 1 minute window
-  max: 200,            // max 200 requests per window per IP
-  prefix: "rl:",        // Redis key prefix
+  windowMs: parseRateLimitNumber("RATE_LIMIT_WINDOW_MS", 60 * 1000), // 1 minute window
+  max: parseRateLimitNumber("RATE_LIMIT_GLOBAL_MAX", 200),           // max 200 requests per window per IP
+  prefix: "rl:",                                                     // Redis key prefix
 };
 
 // =======================
@@ -62,4 +69,7 @@ export function createLimiter(opts = {}) {
 export const globalLimiter = createLimiter();
 
 // Auth limiter: stricter limit for sensitive routes (e.g., login) (60 req/min)
-export const authLimiter = createLimiter({ max: 60, prefix: "rl:auth:" });
+export const authLimiter = createLimiter({
+  max: parseRateLimitNumber("RATE_LIMIT_AUTH_MAX", 60),
+  prefix: "rl:auth:",
+});

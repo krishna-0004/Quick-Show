@@ -3,7 +3,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import passport from "passport";
-import { createLimiter } from "../middlewares/rateLimit.mjs"; 
+import { createLimiter, parseRateLimitNumber } from "../middlewares/rateLimit.mjs"; 
 import { requireAuth } from "../middlewares/auth.mjs";
 import {
   oauthSuccess,
@@ -24,14 +24,14 @@ router.use(cookieParser());
 
 // ✅ Create rate limiter instances ONCE at startup (per route-type)
 const oauthLimiter = createLimiter({
-  max: 20,                // max 20 requests per minute
-  windowMs: 60 * 1000,    // 1 minute window
+  max: parseRateLimitNumber("RATE_LIMIT_OAUTH_MAX", 20), // max 20 requests per minute
+  windowMs: parseRateLimitNumber("RATE_LIMIT_WINDOW_MS", 60 * 1000), // 1 minute window
   prefix: "rl:oauth:",    // Redis prefix for oauth-related routes
 });
 
 const refreshLimiter = createLimiter({
-  max: 30,                // max 30 refresh calls per minute
-  windowMs: 60 * 1000,    // 1 minute window
+  max: parseRateLimitNumber("RATE_LIMIT_REFRESH_MAX", 30), // max 30 refresh calls per minute
+  windowMs: parseRateLimitNumber("RATE_LIMIT_WINDOW_MS", 60 * 1000), // 1 minute window
   prefix: "rl:refresh:",  // Redis prefix for refresh route
 });
 

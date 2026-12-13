@@ -9,12 +9,15 @@ import {
   getScheduleSeatMap,    // ✅ add admin seat map
 } from "../controllers/scheduleController.mjs";
 import { requireAuth, requireRole } from "../middlewares/auth.mjs";
-import { createLimiter } from "../middlewares/rateLimit.mjs";
+import { createLimiter, parseRateLimitNumber } from "../middlewares/rateLimit.mjs";
 
 const router = Router();
 
 // ✅ Rate limiter
-const scheduleLimiter = createLimiter({ max: 100, prefix: "rl:schedules:" });
+const scheduleLimiter = createLimiter({
+  max: parseRateLimitNumber("RATE_LIMIT_SCHEDULE_MAX", 100),
+  prefix: "rl:schedules:",
+});
 
 /**
  * Public Routes
