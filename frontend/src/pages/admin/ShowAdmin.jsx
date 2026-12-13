@@ -1,215 +1,189 @@
-// src/pages/Admin/ShowAdmin.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
+import { toast } from "react-toastify";
+import { LuEye } from "react-icons/lu";
 import { api } from "../../utils/axios";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import "../../style/MovieForm.css";
-import { useAuth } from "../../context/AuthContext";
-import Loader from "../../components/Loader";
 import { formatTo12Hour } from "../../utils/time";
+import Card from "../../components/ui/Card";
+import Button from "../../components/ui/Button";
+import Modal from "../../components/ui/Modal";
+import StateMessage from "../../components/ui/StateMessage";
+import { SkeletonBlock } from "../../components/ui/Skeleton";
+import { TablePagination, TableSearchBar } from "../../components/Admin/TableToolbar";
+
+const PAGE_SIZE = 10;
 
 const ShowAdmin = () => {
-  const { user, loading: authLoading, isAdmin } = useAuth();
-
   const [schedules, setSchedules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showSeatMap, setShowSeatMap] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [page, setPage] = useState(1);
+
   const [seatMapData, setSeatMapData] = useState(null);
 
-  // Fetch admin summary
-  const fetchSchedules = async () => {
-    try {
-      const res = await api.get("/show/admin/summary");
-      if (res.data.success) setSchedules(res.data.summary);
-    } catch (err) {
-      toast.error("Failed to fetch schedules");
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    const fetchSummary = async () => {
+      setLoading(true);
+      try {
+        const res = await api.get("/show/admin/summary");
+        if (res.data?.success) setSchedules(res.data.summary || []);
+      } catch {
+        toast.error("Failed to fetch show matrix.");
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchSummary();
+  }, []);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm]);
 
   const handleViewSeatMap = async (scheduleId) => {
     try {
       const res = await api.get(`/show/admin/${scheduleId}/seats`);
-      if (res.data.success) {
+      if (res.data?.success) {
         setSeatMapData(res.data.schedule);
-        setShowSeatMap(true);
       }
     } catch {
-      toast.error("Failed to fetch seat map");
+      toast.error("Failed to load seat map.");
     }
   };
 
-  useEffect(() => {
-    if (isAdmin()) fetchSchedules();
-  }, [user]);
+  const needle = searchTerm.trim().toLowerCase();
+  const filtered = useMemo(
+    () =>
+      schedules.filter((s) => {
+        if (!needle) return true;
+        const title = String(s.movie?.title || s.movieTitle || "").toLowerCase();
+        const dateStr = s.date ? new Date(s.date).toLocaleDateString().toLowerCase() : "";
+        return title.includes(needle) || dateStr.includes(needle);
+      }),
+    [schedules, needle]
+  );
 
-  if (authLoading) return <Loader />;
-
-  if (!isAdmin()) {
-    return (
-      <div className="movie-admin">
-        <h2>🚫 Access Denied</h2>
-        <p>You are not authorized to view schedules.</p>
-      </div>
-    );
-  }
-
-  // Helper: group seats by row and sort
-  const groupSeatsByRow = (seats) => {
-    const rows = seats.reduce((acc, seat) => {
-      const rowLetter = seat.seatNumber.match(/[A-Z]+/)[0];
-      if (!acc[rowLetter]) acc[rowLetter] = [];
-      acc[rowLetter].push(seat);
-      return acc;
-    }, {});
-    return Object.keys(rows)
-      .sort()
-      .map((row) => ({ row, seats: rows[row] }));
-  };
-
-  // Helper: tooltip position for edge seats
-  const getTooltipPosition = (idx, rowLength) => {
-    if (idx < 2) return "right";
-    if (idx >= rowLength - 2) return "left";
-    return "top";
-  };
+  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="movie-admin">
-      <ToastContainer />
-      <div className="header">
-        <h2>🕒 Manage Show Schedules</h2>
-      </div>
+    <div className="space-y-6">
+      <Card className="p-5 space-y-4">
+        <TableSearchBar
+          value={searchTerm}
+          onChange={setSearchTerm}
+          placeholder="Search shows by movie or date..."
+        />
 
-      {loading ? (
-        <Loader />
-      ) : schedules.length === 0 ? (
-        <p className="no-data">No schedules found</p>
-      ) : (
-        <table className="movie-table">
-          <thead>
-            <tr>
-              <th>Movie</th>
-              <th>Date</th>
-              <th>Start</th>
-              <th>End</th>
-              <th>Category Summary</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {schedules.map((s) => (
-              <tr key={s.scheduleId}>
-                <td>{s.movieTitle}</td>
-                <td>{new Date(s.date).toLocaleDateString()}</td>
-                <td>{formatTo12Hour(s.startTime)}</td>
-                <td>{formatTo12Hour(s.endTime)}</td>
-                <td>
-                  {s.categorySummary
-                    .map(
-                      (c) =>
-                        `${c.type}: ${c.bookedSeats}/${c.totalSeats} (₹${c.totalAmount})`
-                    )
-                    .join(", ")}
-                </td>
-                <td>
-                  <button
-                    onClick={() => handleViewSeatMap(s.scheduleId)}
-                    className="btn-primary"
-                  >
-                    🎟️ View Seats
-                  </button>
-                </td>
-              </tr>
+        {loading ? (
+          <div className="space-y-3">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <SkeletonBlock key={i} className="h-14 rounded-xl" />
             ))}
-          </tbody>
-        </table>
-      )}
-
-      {/* Seat Map Modal */}
-      {showSeatMap && seatMapData && (
-        <div className="modal" onClick={() => setShowSeatMap(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>Seat Map - {seatMapData.movieTitle}</h3>
-            <p>
-              {new Date(seatMapData.date).toLocaleDateString()} (
-              {formatTo12Hour(seatMapData.startTime)} -{" "}
-              {formatTo12Hour(seatMapData.endTime)})
-            </p>
-
-            {seatMapData.seatMap.map((cat) => (
-              <div key={cat.type} style={{ marginBottom: "20px" }}>
-                <h4>
-                  {cat.type} - ₹{cat.price}
-                </h4>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: "10px",
-                  }}
-                >
-                  {groupSeatsByRow(cat.seats).map(({ seats }) => (
-                    <div
-                      key={seats[0].seatNumber}
-                      style={{ display: "flex", gap: "6px" }}
-                    >
-                      {seats.map((seat, idx) => {
-                        const tooltipPos = getTooltipPosition(idx, seats.length);
-                        return (
-                          <div
-                            key={seat.seatNumber}
-                            className={`seat ${
-                              seat.isBooked ? "seat-booked" : ""
-                            }`}
-                            style={{ position: "relative" }}
+          </div>
+        ) : filtered.length === 0 ? (
+          <StateMessage
+            variant="empty"
+            title="No shows found"
+            description="No scheduled shows matched your filter."
+          />
+        ) : (
+          <div className="overflow-x-auto cinema-scrollbar">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                  <th className="py-3 pr-4">Movie</th>
+                  <th className="py-3 pr-4">Date</th>
+                  <th className="py-3 pr-4">Time</th>
+                  <th className="py-3 pr-4">Category Occupancy</th>
+                  <th className="py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {paginated.map((s) => (
+                  <tr key={s._id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 pr-4 font-medium text-white">
+                      {s.movie?.title || s.movieTitle || "Movie"}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                      {new Date(s.date).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                      {formatTo12Hour(s.startTime)} – {formatTo12Hour(s.endTime)}
+                    </td>
+                    <td className="py-3 pr-4">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(s.categories || s.seatCategories || []).map((c) => (
+                          <span
+                            key={c.type}
+                            className="px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/10 text-[11px] text-zinc-300 capitalize"
                           >
-                            {seat.seatNumber}
+                            {c.type}: {c.bookedSeats ?? 0}/{c.totalSeats ?? 0}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3 text-right">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleViewSeatMap(s._id)}
+                      >
+                        <LuEye className="w-3.5 h-3.5" />
+                        Inspect Seats
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-                            {seat.isBooked && (
-                              <div
-                                className="seat-tooltip"
-                                data-position={tooltipPos}
-                              >
-                                <p>
-                                  <strong>Booking ID:</strong>{" "}
-                                  {seat.booking.bookingId}
-                                </p>
-                                <p>
-                                  <strong>Payment ID:</strong>{" "}
-                                  {seat.booking.paymentId}
-                                </p>
-                                <p>
-                                  <strong>User:</strong> {seat.booking.user.name}
-                                </p>
-                                <p>
-                                  <strong>Amount:</strong> ₹
-                                  {seat.booking.amountPaid}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+        <TablePagination
+          page={page}
+          totalItems={filtered.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setPage}
+        />
+      </Card>
+
+      <Modal
+        isOpen={Boolean(seatMapData)}
+        onClose={() => setSeatMapData(null)}
+        title={seatMapData?.movieId?.title || "Seat Occupancy"}
+        maxWidth="max-w-4xl"
+      >
+        {seatMapData && (
+          <div className="space-y-5 max-h-[75vh] overflow-y-auto cinema-scrollbar pr-1">
+            {(seatMapData.seatCategories || []).map((cat) => (
+              <div
+                key={cat.type}
+                className="rounded-xl bg-[#0B0B0F] border border-white/[0.08] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-heading font-semibold uppercase tracking-wider text-white">
+                    {cat.type}
+                  </span>
+                  <span className="text-zinc-400">₹{cat.price}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(cat.seats || []).map((seat) => (
+                    <span
+                      key={seat.seatNumber}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium border ${
+                        seat.isBooked
+                          ? "bg-[#E11D48]/20 border-[#E11D48]/50 text-rose-200"
+                          : "bg-[#15151C] border-white/10 text-zinc-300"
+                      }`}
+                    >
+                      {seat.seatNumber}
+                    </span>
                   ))}
                 </div>
               </div>
             ))}
-
-            <div className="form-actions">
-              <button
-                className="btn-cancel"
-                onClick={() => setShowSeatMap(false)}
-              >
-                Close
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 };

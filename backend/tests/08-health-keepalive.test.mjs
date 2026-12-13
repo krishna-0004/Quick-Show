@@ -6,7 +6,12 @@ import {
   deleteRedisTestKeys,
   startTestServer,
 } from "./helpers/testEnv.mjs";
-import { getKeepAliveConfig, pingKeepAlive, startKeepAlive } from "../jobs/keepAlive.mjs";
+import {
+  getKeepAliveConfig,
+  pingKeepAlive,
+  startKeepAlive,
+  stopKeepAlive,
+} from "../jobs/keepAlive.mjs";
 
 let redis;
 let serverHandle;
@@ -68,9 +73,10 @@ test("GET /api/health returns 200 when healthy and 503 when MongoDB or Redis is 
   }
 });
 
-test("keepAlive job enables only in production with public URL, times out safely, and logs only failures", async () => {
+test("keepAlive job enables only in production with PUBLIC_BACKEND_URL or RENDER_EXTERNAL_URL fallback, logs start/first success/failures", async () => {
   const prevEnv = process.env.NODE_ENV;
   const prevUrl = process.env.PUBLIC_BACKEND_URL;
+  const prevRenderUrl = process.env.RENDER_EXTERNAL_URL;
   const prevEnabled = process.env.KEEP_ALIVE_ENABLED;
 
   // Non-production -> disabled
@@ -85,28 +91,51 @@ test("keepAlive job enables only in production with public URL, times out safely
   assert.equal(startKeepAlive(), null);
   assert.deepEqual(await pingKeepAlive(), { skipped: true });
 
-  // Public URL in production -> succeeds silently without logging errors, logs only failures
-  process.env.PUBLIC_BACKEND_URL = "https://quickshow-api.onrender.com";
+  // RENDER_EXTERNAL_URL fallback in production -> works and logs start + first success + failures
+  delete process.env.PUBLIC_BACKEND_URL;
+  process.env.RENDER_EXTERNAL_URL = "https://quickshow-api.onrender.com";
   const loggedErrors = [];
+  const loggedInfos = [];
   const origErr = console.error;
+  const origLog = console.log;
   console.error = (msg) => loggedErrors.push(msg);
+  console.log = (msg) => loggedInfos.push(msg);
 
   try {
-    const okPing = await pingKeepAlive(async (url) => {
+    const handle = startKeepAlive();
+    assert.ok(handle);
+    assert.ok(loggedInfos.some((line) => String(line).includes("keep-alive started")));
+
+    const okPing1 = await pingKeepAlive(async (url) => {
       assert.equal(url, "https://quickshow-api.onrender.com/api/health");
       return { ok: true, status: 200 };
     });
-    assert.deepEqual(okPing, { ok: true, status: 200 });
+    assert.deepEqual(okPing1, { ok: true, status: 200 });
+    assert.equal(
+      loggedInfos.filter((line) => String(line).includes("keep-alive first ping succeeded")).length,
+      1
+    );
+
+    const okPing2 = await pingKeepAlive(async () => ({ ok: true, status: 200 }));
+    assert.deepEqual(okPing2, { ok: true, status: 200 });
+    assert.equal(
+      loggedInfos.filter((line) => String(line).includes("keep-alive first ping succeeded")).length,
+      1
+    );
     assert.equal(loggedErrors.length, 0);
 
     const failPing = await pingKeepAlive(async () => ({ ok: false, status: 503 }));
     assert.deepEqual(failPing, { ok: false, status: 503 });
     assert.equal(loggedErrors.length, 1);
   } finally {
+    stopKeepAlive();
     console.error = origErr;
+    console.log = origLog;
     process.env.NODE_ENV = prevEnv;
     if (prevUrl === undefined) delete process.env.PUBLIC_BACKEND_URL;
     else process.env.PUBLIC_BACKEND_URL = prevUrl;
+    if (prevRenderUrl === undefined) delete process.env.RENDER_EXTERNAL_URL;
+    else process.env.RENDER_EXTERNAL_URL = prevRenderUrl;
     if (prevEnabled === undefined) delete process.env.KEEP_ALIVE_ENABLED;
     else process.env.KEEP_ALIVE_ENABLED = prevEnabled;
     await deleteRedisTestKeys(redis);

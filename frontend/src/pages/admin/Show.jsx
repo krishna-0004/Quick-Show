@@ -1,141 +1,195 @@
-// src/pages/Admin/Show.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { toast } from "react-toastify";
+import { LuPencil, LuPlus, LuTrash2 } from "react-icons/lu";
 import { api } from "../../utils/axios";
-import ScheduleForm from "../../components/Admin/ScheduleForm";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import "../../style/MovieForm.css";
-import { useAuth } from "../../context/AuthContext";
-import Loader from "../../components/Loader";
 import { formatTo12Hour } from "../../utils/time";
+import ScheduleForm from "../../components/Admin/ScheduleForm";
+import Card from "../../components/ui/Card";
+import Button from "../../components/ui/Button";
+import Modal from "../../components/ui/Modal";
+import StateMessage from "../../components/ui/StateMessage";
+import { SkeletonBlock } from "../../components/ui/Skeleton";
+import { TablePagination, TableSearchBar } from "../../components/Admin/TableToolbar";
+
+const PAGE_SIZE = 10;
 
 const Show = () => {
-  const { user, loading: authLoading, isAdmin } = useAuth();
-
   const [schedules, setSchedules] = useState([]);
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [page, setPage] = useState(1);
+
   const [showForm, setShowForm] = useState(false);
   const [editSchedule, setEditSchedule] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
-  // Fetch schedules
-  const fetchSchedules = async () => {
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await api.get("/show");
-      if (res.data.success) setSchedules(res.data.schedules);
-    } catch (err) {
-      toast.error("Failed to load schedules");
+      const [schRes, movRes] = await Promise.all([
+        api.get("/show", { params: { limit: 100 } }),
+        api.get("/movie", { params: { limit: 100 } }),
+      ]);
+      if (schRes.data?.success) setSchedules(schRes.data.schedules || []);
+      if (movRes.data?.success) setMovies(movRes.data.movies || []);
+    } catch {
+      toast.error("Failed to load show schedules.");
     } finally {
       setLoading(false);
     }
-  };
-
-  // Fetch movies for dropdown
-  const fetchMovies = async () => {
-    try {
-      const res = await api.get("/movie");
-      if (res.data.success) setMovies(res.data.movies);
-    } catch (err) {
-      toast.error("Failed to load movies");
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm("Delete this schedule?")) return;
-    try {
-      await api.delete(`/show/${id}`);
-      toast.success("Schedule deleted successfully");
-      fetchSchedules();
-    } catch {
-      toast.error("Failed to delete schedule");
-    }
-  };
-
-  const handleEdit = (schedule) => {
-    setEditSchedule(schedule);
-    setShowForm(true);
-  };
+  }, []);
 
   useEffect(() => {
-    if (isAdmin()) {
-      fetchMovies();
-      fetchSchedules();
+    fetchAll();
+  }, [fetchAll]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm]);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/show/${deleteTarget._id}`);
+      toast.success("Schedule deleted.");
+      setDeleteTarget(null);
+      await fetchAll();
+    } catch {
+      toast.error("Failed to delete schedule.");
+    } finally {
+      setDeleting(false);
     }
-  }, [user]);
+  };
 
-  // 🔹 Wait for auth check
-  if (authLoading) return <Loader />;
+  const needle = searchTerm.trim().toLowerCase();
+  const filtered = useMemo(
+    () =>
+      schedules.filter((s) => {
+        if (!needle) return true;
+        const title = String(s.movieId?.title || "").toLowerCase();
+        const dateStr = s.date
+          ? new Date(s.date).toLocaleDateString().toLowerCase()
+          : "";
+        return title.includes(needle) || dateStr.includes(needle);
+      }),
+    [schedules, needle]
+  );
 
-  // 🔹 Block non-admins
-  if (!isAdmin()) {
-    return (
-      <div className="movie-admin">
-        <h2>🚫 Access Denied</h2>
-        <p>You are not authorized to manage schedules.</p>
-      </div>
-    );
-  }
+  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="movie-admin">
-      <ToastContainer />
-      <div className="header">
-        <h2>🕒 Manage Show Schedules</h2>
-        <button
-          onClick={() => {
-            setEditSchedule(null);
-            setShowForm(true);
-          }}
-          className="btn-primary"
-        >
-          ➕ Add Schedule
-        </button>
-      </div>
+    <div className="space-y-6">
+      <Card className="p-5 space-y-4">
+        <TableSearchBar
+          value={searchTerm}
+          onChange={setSearchTerm}
+          placeholder="Search showtimes by movie title or date..."
+          rightSlot={
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditSchedule(null);
+                setShowForm(true);
+              }}
+            >
+              <LuPlus className="w-4 h-4" />
+              Add Schedule
+            </Button>
+          }
+        />
 
-      {loading ? (
-        <Loader />
-      ) : schedules.length === 0 ? (
-        <p className="no-data">No schedules found</p>
-      ) : (
-        <table className="movie-table">
-          <thead>
-            <tr>
-              <th>Movie</th>
-              <th>Date</th>
-              <th>Start Time</th>
-              <th>End Time</th>
-              <th>Seats</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {schedules.map((s) => (
-              <tr key={s._id}>
-                <td>{s.movieId?.title}</td>
-                <td>{new Date(s.date).toLocaleDateString()}</td>
-                <td>{formatTo12Hour(s.startTime)}</td>
-                <td>{formatTo12Hour(s.endTime)}</td>
-                <td>
-                  {s.seatCategories
-                    .map((c) => `${c.type}: ${c.totalSeats}`)
-                    .join(", ")}
-                </td>
-                <td>
-                  <button onClick={() => handleEdit(s)} className="btn-edit">
-                    ✏️ Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(s._id)}
-                    className="btn-delete"
-                  >
-                    🗑️ Delete
-                  </button>
-                </td>
-              </tr>
+        {loading ? (
+          <div className="space-y-3">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <SkeletonBlock key={i} className="h-14 rounded-xl" />
             ))}
-          </tbody>
-        </table>
-      )}
+          </div>
+        ) : filtered.length === 0 ? (
+          <StateMessage
+            variant="empty"
+            title="No schedules found"
+            description="Create a new show schedule or clear your search filter."
+          />
+        ) : (
+          <div className="overflow-x-auto cinema-scrollbar">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                  <th className="py-3 pr-4">Movie</th>
+                  <th className="py-3 pr-4">Date</th>
+                  <th className="py-3 pr-4">Time Window</th>
+                  <th className="py-3 pr-4">Tiers</th>
+                  <th className="py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {paginated.map((s) => (
+                  <tr key={s._id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 pr-4 font-medium text-white">
+                      {s.movieId?.title || "Untitled Movie"}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                      {new Date(s.date).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                      {formatTo12Hour(s.startTime)} – {formatTo12Hour(s.endTime)}
+                    </td>
+                    <td className="py-3 pr-4">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(s.seatCategories || []).map((c) => (
+                          <span
+                            key={c.type}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border capitalize ${
+                              c.type === "prime"
+                                ? "bg-[#F5B83D]/12 border-[#F5B83D]/35 text-[#F5B83D]"
+                                : "bg-white/[0.05] border-white/10 text-zinc-300"
+                            }`}
+                          >
+                            {c.type}: ₹{c.price}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label="Edit schedule"
+                          onClick={() => {
+                            setEditSchedule(s);
+                            setShowForm(true);
+                          }}
+                        >
+                          <LuPencil className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          aria-label="Delete schedule"
+                          onClick={() => setDeleteTarget(s)}
+                        >
+                          <LuTrash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <TablePagination
+          page={page}
+          totalItems={filtered.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setPage}
+        />
+      </Card>
 
       {showForm && (
         <ScheduleForm
@@ -144,10 +198,43 @@ const Show = () => {
           onClose={() => setShowForm(false)}
           onSuccess={() => {
             setShowForm(false);
-            fetchSchedules();
+            fetchAll();
           }}
         />
       )}
+
+      <Modal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Delete Show Schedule"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-5">
+          <p className="text-sm text-zinc-300">
+            Delete schedule for{" "}
+            <strong className="text-white">
+              {deleteTarget?.movieId?.title || "this movie"}
+            </strong>{" "}
+            at {deleteTarget ? formatTo12Hour(deleteTarget.startTime) : ""}?
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button
+              variant="ghost"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={deleting}
+              onClick={confirmDelete}
+            >
+              {deleting ? "Deleting..." : "Delete Schedule"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

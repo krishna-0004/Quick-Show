@@ -1,95 +1,98 @@
+import React, { Suspense, lazy } from "react";
 import { Routes, Route } from "react-router-dom";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
 import AdminRoute from "./components/Admin/AdminRoute";
 import DashboardLayout from "./components/Admin/DashboardLayout";
-import AdminDashboard from "./pages/admin/AdminDashboard";
-import AdminMovies from "./pages/admin/AdminMovies";
-import ShowAdmin from "./pages/admin/ShowAdmin";
-import Show from "./pages/admin/Show";
-
+import Loader from "./components/Loader";
 
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
 import HomePage from "./pages/user/HomePage";
 import BookingPage from "./pages/user/BookingPage";
-import MyBookings from "./pages/user/MyBookings";
 import AboutUs from "./pages/user/AboutUs";
 import Contact from "./pages/user/Contact";
+import LoginPage from "./pages/user/LoginPage";
+import NotFoundPage from "./pages/user/NotFoundPage";
 import Footer from "./components/Footer";
 
-// import OAuthSuccess from "./pages/OAuthSuccess";
-
-const Movies = () => <h1 style={{ paddingTop: "80px", textAlign: "center" }}>Movies Page</h1>;
+const MyBookings = lazy(() => import("./pages/user/MyBookings"));
+const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const AdminMovies = lazy(() => import("./pages/admin/AdminMovies"));
+const ShowAdmin = lazy(() => import("./pages/admin/ShowAdmin"));
+const Show = lazy(() => import("./pages/admin/Show"));
 
 function App() {
   return (
-    <>
+    <div className="min-h-screen flex flex-col bg-[#0B0B0F]">
       <Navbar />
-      <div>
-        <Routes>
-          {/* <Route path="/oauth-success" element={<OAuthSuccess />} /> */}
-          <Route path="/" element={<HomePage />} />
-          <Route path="/about" element={<AboutUs />} /> 
-          <Route path="/contact" element={<Contact />} /> 
-          <Route path="/book/:movieId" element={<BookingPage />} />
-          <Route
-            path="/my-bookings"
-            element={
-              <ProtectedRoute>
-                <MyBookings />
-              </ProtectedRoute>
-            }
-          />
+      <main className="flex-1">
+        <Suspense fallback={<Loader />}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/about" element={<AboutUs />} />
+            <Route path="/contact" element={<Contact />} />
+            <Route path="/book/:movieId" element={<BookingPage />} />
+            <Route
+              path="/my-bookings"
+              element={
+                <ProtectedRoute>
+                  <MyBookings />
+                </ProtectedRoute>
+              }
+            />
 
-          {/* Admin Routes */}
-          <Route
-            path="/admin"
-            element={
-              <AdminRoute>
-                <DashboardLayout>
-                  <AdminDashboard />
-                </DashboardLayout>
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/movies"
-            element={
-              <AdminRoute>
-                <DashboardLayout>
-                  <AdminMovies />
-                </DashboardLayout>
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/booking"
-            element={
-              <AdminRoute>
-                <DashboardLayout>
-                  <ShowAdmin />
-                </DashboardLayout>
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/show"
-            element={
-              <AdminRoute>
-                <DashboardLayout>
-                  <Show />
-                </DashboardLayout>
-              </AdminRoute>
-            }
-          />
-        </Routes>
+            {/* Admin Routes */}
+            <Route
+              path="/admin"
+              element={
+                <AdminRoute>
+                  <DashboardLayout>
+                    <AdminDashboard />
+                  </DashboardLayout>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="/admin/movies"
+              element={
+                <AdminRoute>
+                  <DashboardLayout>
+                    <AdminMovies />
+                  </DashboardLayout>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="/admin/booking"
+              element={
+                <AdminRoute>
+                  <DashboardLayout>
+                    <ShowAdmin />
+                  </DashboardLayout>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="/admin/show"
+              element={
+                <AdminRoute>
+                  <DashboardLayout>
+                    <Show />
+                  </DashboardLayout>
+                </AdminRoute>
+              }
+            />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Suspense>
 
         <ToastContainer position="top-right" autoClose={3000} />
-      </div>
+      </main>
       <Footer />
-    </>
+    </div>
   );
 }
 

@@ -1,6 +1,7 @@
 import { logger } from "../utils/logger.mjs";
 
 let intervalHandle = null;
+let loggedFirstSuccess = false;
 
 function isLocalhostUrl(urlStr) {
   try {
@@ -15,7 +16,13 @@ function isLocalhostUrl(urlStr) {
 export function getKeepAliveConfig() {
   const isProd = process.env.NODE_ENV === "production";
   const enabled = isProd && process.env.KEEP_ALIVE_ENABLED !== "false";
-  const publicUrl = (process.env.PUBLIC_BACKEND_URL || "").trim().replace(/\/+$/, "");
+  const publicUrl = (
+    process.env.PUBLIC_BACKEND_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
   const intervalMs = Math.max(
     60_000,
     Number(process.env.KEEP_ALIVE_INTERVAL_MS || 5 * 60 * 1000)
@@ -44,6 +51,13 @@ export async function pingKeepAlive(fetchImpl = fetch) {
       });
       return { ok: false, status: res.status };
     }
+    if (!loggedFirstSuccess) {
+      loggedFirstSuccess = true;
+      logger.info("keep-alive first ping succeeded", {
+        target,
+        status: res.status,
+      });
+    }
     return { ok: true, status: res.status };
   } catch (err) {
     logger.error("Keep-alive ping failed", {
@@ -61,6 +75,12 @@ export function startKeepAlive() {
   }
   if (intervalHandle) return intervalHandle;
 
+  loggedFirstSuccess = false;
+  logger.info("keep-alive started", {
+    target: `${publicUrl}/api/health`,
+    intervalMs,
+  });
+
   intervalHandle = setInterval(() => {
     void pingKeepAlive();
   }, intervalMs);
@@ -76,4 +96,5 @@ export function stopKeepAlive() {
     clearInterval(intervalHandle);
     intervalHandle = null;
   }
+  loggedFirstSuccess = false;
 }

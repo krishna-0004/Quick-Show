@@ -1,416 +1,730 @@
-// src/pages/Admin/AdminDashboard.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
+import { toast } from "react-toastify";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import {
+  LuArmchair,
+  LuCalendarDays,
+  LuChartBar,
+  LuClapperboard,
+  LuEye,
+  LuIndianRupee,
+  LuTickets,
+  LuTrendingUp,
+  LuUsers,
+} from "react-icons/lu";
 import { api } from "../../utils/axios";
-import { ToastContainer, toast } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css";
-import { useAuth } from "../../context/AuthContext";
-import Loader from "../../components/Loader";
-import "../PagesStyle/AdminDashboard.css";
-import { LineChart, Line, ResponsiveContainer } from "recharts";
 import { formatTo12Hour } from "../../utils/time";
+import Card from "../../components/ui/Card";
+import Button from "../../components/ui/Button";
+import Modal from "../../components/ui/Modal";
+import StateMessage from "../../components/ui/StateMessage";
+import { SkeletonBlock } from "../../components/ui/Skeleton";
+import { TablePagination, TableSearchBar } from "../../components/Admin/TableToolbar";
+
+const TABS = [
+  { id: "summary", label: "Overview" },
+  { id: "schedules", label: "Schedules" },
+  { id: "bookings", label: "Bookings" },
+  { id: "payments", label: "Payments" },
+  { id: "users", label: "Users" },
+];
+
+const PAGE_SIZE = 10;
+
+const StatusPill = ({ value }) => {
+  const norm = String(value || "").toLowerCase();
+  let cls = "bg-white/[0.06] border-white/10 text-zinc-300";
+  if (norm === "confirmed" || norm === "success" || norm === "admin") {
+    cls = "bg-emerald-500/15 border-emerald-500/30 text-emerald-300";
+  } else if (norm === "cancelled" || norm === "failed" || norm === "refund_required") {
+    cls = "bg-rose-500/15 border-rose-500/30 text-rose-300";
+  } else if (norm === "locked" || norm === "pending") {
+    cls = "bg-amber-500/15 border-amber-500/30 text-amber-300";
+  }
+  return (
+    <span
+      className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-medium capitalize ${cls}`}
+    >
+      {value || "—"}
+    </span>
+  );
+};
 
 const AdminDashboard = () => {
-  const { user, loading: authLoading, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState("summary");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [page, setPage] = useState(1);
 
-  // Data states
   const [summary, setSummary] = useState(null);
   const [schedules, setSchedules] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
   const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  // Loading states
-  const [loadingSummary, setLoadingSummary] = useState(true);
-  const [loadingSchedules, setLoadingSchedules] = useState(true);
-  const [loadingBookings, setLoadingBookings] = useState(true);
-  const [loadingPayments, setLoadingPayments] = useState(true);
-  const [loadingUsers, setLoadingUsers] = useState(true);
-
-  // Modal states
   const [seatMapModal, setSeatMapModal] = useState(null);
   const [loadingSeatMap, setLoadingSeatMap] = useState(false);
 
-  const chartData = [
-    { day: "Mon", value: Math.random() * 100 },
-    { day: "Tue", value: Math.random() * 100 },
-    { day: "Wed", value: Math.random() * 100 },
-    { day: "Thu", value: Math.random() * 100 },
-    { day: "Fri", value: Math.random() * 100 },
-    { day: "Sat", value: Math.random() * 100 },
-    { day: "Sun", value: Math.random() * 100 },
-  ];
+  useEffect(() => {
+    setPage(1);
+    setSearchTerm("");
+  }, [activeTab]);
 
-  // API Calls
-  const fetchSummary = async () => {
-    try {
-      const res = await api.get("/admin/summary");
-      if (res.data.success) setSummary(res.data.summary);
-    } catch {
-      toast.error("Failed to load summary");
-    } finally {
-      setLoadingSummary(false);
-    }
-  };
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm]);
 
-  const fetchSchedules = async () => {
-    try {
-      const res = await api.get("/admin/schedules");
-      if (res.data.success) setSchedules(res.data.schedules);
-    } catch {
-      toast.error("Failed to load schedules");
-    } finally {
-      setLoadingSchedules(false);
-    }
-  };
-
-  const fetchBookings = async () => {
-    try {
-      const res = await api.get("/admin/bookings");
-      if (res.data.success) setBookings(res.data.bookings);
-    } catch {
-      toast.error("Failed to load bookings");
-    } finally {
-      setLoadingBookings(false);
-    }
-  };
-
-  const fetchPayments = async () => {
-    try {
-      const res = await api.get("/admin/payments");
-      if (res.data.success) setPayments(res.data.payments);
-    } catch {
-      toast.error("Failed to load payments");
-    } finally {
-      setLoadingPayments(false);
-    }
-  };
-
-  const fetchUsers = async () => {
-    try {
-      const res = await api.get("/admin/users");
-      if (res.data.success) setUsers(res.data.users);
-    } catch {
-      toast.error("Failed to load users");
-    } finally {
-      setLoadingUsers(false);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    const loadAll = async () => {
+      setLoading(true);
+      try {
+        const [sumRes, schRes, bkgRes, payRes, usrRes] = await Promise.all([
+          api.get("/admin/summary"),
+          api.get("/admin/schedules"),
+          api.get("/admin/bookings"),
+          api.get("/admin/payments"),
+          api.get("/admin/users"),
+        ]);
+        if (!active) return;
+        if (sumRes.data?.success) setSummary(sumRes.data.summary);
+        if (schRes.data?.success) setSchedules(schRes.data.schedules || []);
+        if (bkgRes.data?.success) setBookings(bkgRes.data.bookings || []);
+        if (payRes.data?.success) setPayments(payRes.data.payments || []);
+        if (usrRes.data?.success) setUsers(usrRes.data.users || []);
+      } catch {
+        if (active) toast.error("Failed to load dashboard metrics.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadAll();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const fetchSeatMapDetails = async (scheduleId) => {
+    setLoadingSeatMap(true);
     try {
-      setLoadingSeatMap(true);
       const res = await api.get(`/admin/schedules/${scheduleId}/seats`);
-      if (res.data.success) {
+      if (res.data?.success) {
         setSeatMapModal(res.data);
       } else {
-        toast.error("Failed to fetch seat map");
+        toast.error("Failed to fetch seat map.");
       }
     } catch {
-      toast.error("Failed to load seat map");
+      toast.error("Failed to load seat map.");
     } finally {
       setLoadingSeatMap(false);
     }
   };
 
-  useEffect(() => {
-    if (isAdmin()) {
-      fetchSummary();
-      fetchSchedules();
-      fetchBookings();
-      fetchPayments();
-      fetchUsers();
+  // Real-data charts computed directly from loaded payments & schedules
+  const revenueByDate = useMemo(() => {
+    const map = new Map();
+    for (const p of payments) {
+      if (p.status !== "success" || !p.date) continue;
+      const key = new Date(p.date).toISOString().slice(0, 10);
+      const curr = map.get(key) || { date: key, revenue: 0, count: 0 };
+      curr.revenue += Number(p.amount || 0);
+      curr.count += 1;
+      map.set(key, curr);
     }
-  }, [user]);
+    return Array.from(map.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-10)
+      .map((item) => ({
+        ...item,
+        label: item.date.slice(5),
+      }));
+  }, [payments]);
 
-  if (authLoading) return <Loader />;
+  const topShowsOccupancy = useMemo(() => {
+    return [...schedules]
+      .sort((a, b) => (b.bookedSeats || 0) - (a.bookedSeats || 0))
+      .slice(0, 6)
+      .map((s) => ({
+        name:
+          (s.movieTitle || "Show").length > 14
+            ? `${s.movieTitle.slice(0, 14)}…`
+            : s.movieTitle || "Show",
+        booked: Number(s.bookedSeats || 0),
+        total: Number(s.totalSeats || 0),
+      }));
+  }, [schedules]);
 
-  if (!isAdmin()) {
+  const statCards = [
+    {
+      title: "Total Movies",
+      value: summary?.totalMovies ?? 0,
+      icon: LuClapperboard,
+    },
+    {
+      title: "Total Shows",
+      value: summary?.totalShows ?? 0,
+      icon: LuCalendarDays,
+    },
+    {
+      title: "Total Users",
+      value: summary?.totalUsers ?? 0,
+      icon: LuUsers,
+    },
+    {
+      title: "Total Bookings",
+      value: summary?.totalBookings ?? 0,
+      icon: LuTickets,
+    },
+    {
+      title: "Seats Booked",
+      value: summary?.totalSeatsBooked ?? 0,
+      icon: LuArmchair,
+    },
+    {
+      title: "Total Revenue",
+      value: summary?.totalRevenue ?? 0,
+      prefix: "₹",
+      icon: LuIndianRupee,
+      highlight: true,
+    },
+  ];
+
+  const needle = searchTerm.trim().toLowerCase();
+
+  const filteredSchedules = useMemo(
+    () =>
+      schedules.filter(
+        (s) =>
+          !needle ||
+          String(s.movieTitle || "").toLowerCase().includes(needle) ||
+          String(s.date || "").toLowerCase().includes(needle)
+      ),
+    [schedules, needle]
+  );
+
+  const filteredBookings = useMemo(
+    () =>
+      bookings.filter(
+        (b) =>
+          !needle ||
+          String(b.user || "").toLowerCase().includes(needle) ||
+          String(b.email || "").toLowerCase().includes(needle) ||
+          String(b.movie || "").toLowerCase().includes(needle) ||
+          String(b.bookingStatus || "").toLowerCase().includes(needle)
+      ),
+    [bookings, needle]
+  );
+
+  const filteredPayments = useMemo(
+    () =>
+      payments.filter(
+        (p) =>
+          !needle ||
+          String(p.transactionId || "").toLowerCase().includes(needle) ||
+          String(p.user || "").toLowerCase().includes(needle) ||
+          String(p.movie || "").toLowerCase().includes(needle) ||
+          String(p.status || "").toLowerCase().includes(needle)
+      ),
+    [payments, needle]
+  );
+
+  const filteredUsers = useMemo(
+    () =>
+      users.filter(
+        (u) =>
+          !needle ||
+          String(u.name || "").toLowerCase().includes(needle) ||
+          String(u.email || "").toLowerCase().includes(needle) ||
+          String(u.role || "").toLowerCase().includes(needle)
+      ),
+    [users, needle]
+  );
+
+  const slicePage = (list) =>
+    list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  if (loading) {
     return (
-      <div className="movie-admin">
-        <h2>🚫 Access Denied</h2>
-        <p>You are not authorized to access the admin dashboard.</p>
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <SkeletonBlock key={i} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <SkeletonBlock className="h-72 rounded-2xl" />
+          <SkeletonBlock className="h-72 rounded-2xl" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="movie-admin">
-      <ToastContainer />
-      <div className="header">
-        <h2>📊 Admin Dashboard</h2>
-        <p>Welcome, {user?.name || "Admin"}!</p>
-      </div>
-
-      {/* Tabs */}
-      <div className="dashboard-tabs">
-        {["summary", "schedules", "bookings", "payments", "users"].map(
-          (tab) => (
+    <div className="space-y-6">
+      {/* Navigation Tabs */}
+      <div
+        role="tablist"
+        aria-label="Dashboard sections"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#15151C] border border-white/[0.08]"
+      >
+        {TABS.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
             <button
-              key={tab}
-              className={`tab-btn ${activeTab === tab ? "active" : ""}`}
-              onClick={() => setActiveTab(tab)}
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                active
+                  ? "bg-[#E11D48] text-white shadow-sm"
+                  : "text-zinc-400 hover:text-white"
+              }`}
             >
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {tab.label}
             </button>
-          )
-        )}
+          );
+        })}
       </div>
 
-      {/* Tab Content */}
-      <div className="tab-content">
-        {/* SUMMARY TAB */}
-        {activeTab === "summary" &&
-          (loadingSummary ? (
-            <Loader />
-          ) : (
-            <div className="dashboard-grid">
-              {[
-                { title: "🎥 Total Movies", value: summary?.totalMovies ?? 0 },
-                { title: "🕒 Total Shows", value: summary?.totalShows ?? 0 },
-                { title: "👥 Total Users", value: summary?.totalUsers ?? 0 },
-                {
-                  title: "🎟️ Total Bookings",
-                  value: summary?.totalBookings ?? 0,
-                },
-                {
-                  title: "💺 Seats Booked",
-                  value: summary?.totalSeatsBooked ?? 0,
-                },
-                {
-                  title: "💰 Total Revenue",
-                  value: summary?.totalRevenue ?? 0,
-                  prefix: "₹",
-                },
-              ].map((item, i) => (
-                <div className="dashboard-card" key={i}>
-                  <h3>{item.title}</h3>
-                  <p>
-                    {item.prefix ?? ""}
-                    {item.value.toLocaleString()}
-                  </p>
-                  <div className="chart-wrapper">
-                    <ResponsiveContainer width="100%" height={50}>
-                      <LineChart data={chartData}>
-                        <Line
-                          type="monotone"
-                          dataKey="value"
-                          stroke="#007bff"
-                          strokeWidth={2}
-                          dot={false}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
+      {/* OVERVIEW TAB */}
+      {activeTab === "summary" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {statCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <Card key={card.title} className="p-5 flex items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+                      {card.title}
+                    </p>
+                    <p className="font-heading text-2xl sm:text-3xl font-bold text-white tabular-nums">
+                      {card.prefix || ""}
+                      {Number(card.value || 0).toLocaleString()}
+                    </p>
                   </div>
+                  <span
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                      card.highlight
+                        ? "bg-[#E11D48]/15 border border-[#E11D48]/30 text-[#E11D48]"
+                        : "bg-white/[0.06] border border-white/10 text-zinc-300"
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                  </span>
+                </Card>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Revenue Trend Chart */}
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-heading text-base font-semibold text-white">
+                    Daily Confirmed Revenue
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Computed from verified payment records
+                  </p>
                 </div>
-              ))}
-            </div>
-          ))}
-
-        {/* SCHEDULES TAB */}
-        {activeTab === "schedules" &&
-          (loadingSchedules ? (
-            <Loader />
-          ) : (
-            <div className="table-wrapper">
-              <table className="movie-table">
-                <thead>
-                  <tr>
-                    <th>Movie</th>
-                    <th>Date</th>
-                    <th>Start</th>
-                    <th>End</th>
-                    <th>Total Seats</th>
-                    <th>Booked</th>
-                    <th>Revenue</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {schedules.map((s) => (
-                    <tr key={s._id}>
-                      <td>{s.movieTitle}</td>
-                      <td>{new Date(s.date).toLocaleDateString()}</td>
-                      <td>{formatTo12Hour(s.startTime)}</td>
-                      <td>{formatTo12Hour(s.endTime)}</td>
-                      <td>{s.totalSeats}</td>
-                      <td>{s.bookedSeats}</td>
-                      <td>₹{s.totalRevenue.toLocaleString()}</td>
-                      <td>
-                        <button
-                          className="action-btn view-btn"
-                          onClick={() => fetchSeatMapDetails(s._id)}
-                        >
-                          View Seats
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-
-        {/* BOOKINGS TAB */}
-        {activeTab === "bookings" &&
-          (loadingBookings ? (
-            <Loader />
-          ) : (
-            <div className="table-wrapper">
-              <table className="movie-table">
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Email</th>
-                    <th>Movie</th>
-                    <th>Date</th>
-                    <th>Time</th>
-                    <th>Seats</th>
-                    <th>Category</th>
-                    <th>Amount</th>
-                    <th>Booking</th>
-                    <th>Payment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bookings.map((b) => (
-                    <tr key={b.bookingId}>
-                      <td>{b.user}</td>
-                      <td>{b.email}</td>
-                      <td>{b.movie}</td>
-                      <td>{new Date(b.date).toLocaleDateString()}</td>
-                      <td>
-                        {formatTo12Hour(b.startTime)} -{" "}
-                        {formatTo12Hour(b.endTime)}
-                      </td>
-
-                      <td>{b.seats.join(", ")}</td>
-                      <td>{b.category}</td>
-                      <td>₹{b.amount.toLocaleString()}</td>
-                      <td>{b.bookingStatus}</td>
-                      <td>{b.paymentStatus}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-
-        {/* PAYMENTS TAB */}
-        {activeTab === "payments" &&
-          (loadingPayments ? (
-            <Loader />
-          ) : (
-            <div className="table-wrapper">
-              <table className="movie-table">
-                <thead>
-                  <tr>
-                    <th>Txn ID</th>
-                    <th>User</th>
-                    <th>Movie</th>
-                    <th>Booking ID</th>
-                    <th>Amount</th>
-                    <th>Provider</th>
-                    <th>Status</th>
-                    <th>Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {payments.map((p) => (
-                    <tr key={p.transactionId}>
-                      <td>{p.transactionId}</td>
-                      <td>{p.user}</td>
-                      <td>{p.movie}</td>
-                      <td>{p.bookingId}</td>
-                      <td>₹{p.amount.toLocaleString()}</td>
-                      <td>{p.provider}</td>
-                      <td>{p.status}</td>
-                      <td>{new Date(p.date).toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-
-        {/* USERS TAB */}
-        {activeTab === "users" &&
-          (loadingUsers ? (
-            <Loader />
-          ) : (
-            <div className="table-wrapper">
-              <table className="movie-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Total Bookings</th>
-                    <th>Total Spent</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.userId}>
-                      <td>{u.name}</td>
-                      <td>{u.email}</td>
-                      <td>{u.role}</td>
-                      <td>{u.totalBookings}</td>
-                      <td>₹{u.totalAmountSpent.toLocaleString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-      </div>
-
-      {/* SEAT MAP MODAL */}
-      {seatMapModal && (
-        <div className="modal-overlay" onClick={() => setSeatMapModal(null)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>🎞 {seatMapModal.movieTitle}</h3>
-            <p>
-              {seatMapModal.date} | {formatTo12Hour(seatMapModal.showTime)}
-            </p>
-            {loadingSeatMap ? (
-              <Loader />
-            ) : (
-              <div className="seatmap-info">
-                <table className="movie-table">
-                  <thead>
-                    <tr>
-                      <th>Seat</th>
-                      <th>User</th>
-                      <th>Email</th>
-                      <th>Payment</th>
-                      <th>Amount</th>
-                      <th>Category</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {seatMapModal.bookedSeats.map((seat, i) => (
-                      <tr key={i}>
-                        <td>{seat.seatNumber}</td>
-                        <td>{seat.userName}</td>
-                        <td>{seat.email}</td>
-                        <td>{seat.paymentId}</td>
-                        <td>₹{seat.amountPaid}</td>
-                        <td>{seat.category}</td>
-                        <td>{seat.status}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <LuTrendingUp className="w-5 h-5 text-[#E11D48]" />
               </div>
-            )}
-            <button className="close-btn" onClick={() => setSeatMapModal(null)}>
-              Close
-            </button>
+
+              {revenueByDate.length === 0 ? (
+                <div className="h-56 flex items-center justify-center text-sm text-zinc-500">
+                  No verified payment records yet.
+                </div>
+              ) : (
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={revenueByDate}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                      <XAxis dataKey="label" stroke="#71717A" fontSize={11} />
+                      <YAxis stroke="#71717A" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#15151C",
+                          border: "1px solid rgba(255,255,255,0.12)",
+                          borderRadius: "12px",
+                          color: "#F4F4F5",
+                        }}
+                      />
+                      <Bar dataKey="revenue" name="Revenue (₹)" fill="#E11D48" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
+
+            {/* Show Seat Occupancy Chart */}
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="font-heading text-base font-semibold text-white">
+                    Top Shows by Booked Seats
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Booked vs. total theater capacity
+                  </p>
+                </div>
+                <LuChartBar className="w-5 h-5 text-zinc-300" />
+              </div>
+
+              {topShowsOccupancy.length === 0 ? (
+                <div className="h-56 flex items-center justify-center text-sm text-zinc-500">
+                  No schedule occupancy data available.
+                </div>
+              ) : (
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={topShowsOccupancy}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                      <XAxis dataKey="name" stroke="#71717A" fontSize={11} />
+                      <YAxis stroke="#71717A" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: "#15151C",
+                          border: "1px solid rgba(255,255,255,0.12)",
+                          borderRadius: "12px",
+                          color: "#F4F4F5",
+                        }}
+                      />
+                      <Bar dataKey="booked" name="Booked Seats" fill="#E11D48" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="total" name="Total Seats" fill="#272734" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </Card>
           </div>
         </div>
       )}
+
+      {/* SCHEDULES TAB */}
+      {activeTab === "schedules" && (
+        <Card className="p-5 space-y-4">
+          <TableSearchBar
+            value={searchTerm}
+            onChange={setSearchTerm}
+            placeholder="Search schedules by movie or date..."
+          />
+
+          {filteredSchedules.length === 0 ? (
+            <StateMessage
+              variant="empty"
+              title="No schedules match"
+              description="Try another movie title or date."
+            />
+          ) : (
+            <div className="overflow-x-auto cinema-scrollbar">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                    <th className="py-3 pr-4">Movie</th>
+                    <th className="py-3 pr-4">Date</th>
+                    <th className="py-3 pr-4">Time</th>
+                    <th className="py-3 pr-4">Seats</th>
+                    <th className="py-3 pr-4">Revenue</th>
+                    <th className="py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {slicePage(filteredSchedules).map((s) => (
+                    <tr key={s._id} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4 font-medium text-white">
+                        {s.movieTitle}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                        {new Date(s.date).toLocaleDateString()}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap">
+                        {formatTo12Hour(s.startTime)} – {formatTo12Hour(s.endTime)}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-300 tabular-nums">
+                        {s.bookedSeats} / {s.totalSeats}
+                      </td>
+                      <td className="py-3 pr-4 text-white font-medium tabular-nums">
+                        ₹{Number(s.totalRevenue || 0).toLocaleString()}
+                      </td>
+                      <td className="py-3 text-right">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={loadingSeatMap}
+                          onClick={() => fetchSeatMapDetails(s._id)}
+                        >
+                          <LuEye className="w-3.5 h-3.5" />
+                          View Seats
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <TablePagination
+            page={page}
+            totalItems={filteredSchedules.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        </Card>
+      )}
+
+      {/* BOOKINGS TAB */}
+      {activeTab === "bookings" && (
+        <Card className="p-5 space-y-4">
+          <TableSearchBar
+            value={searchTerm}
+            onChange={setSearchTerm}
+            placeholder="Search bookings by user, email, movie, status..."
+          />
+
+          {filteredBookings.length === 0 ? (
+            <StateMessage
+              variant="empty"
+              title="No bookings match"
+              description="Adjust your search query to inspect other bookings."
+            />
+          ) : (
+            <div className="overflow-x-auto cinema-scrollbar">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                    <th className="py-3 pr-4">User</th>
+                    <th className="py-3 pr-4">Movie</th>
+                    <th className="py-3 pr-4">Show</th>
+                    <th className="py-3 pr-4">Seats</th>
+                    <th className="py-3 pr-4">Amount</th>
+                    <th className="py-3 pr-4">Booking</th>
+                    <th className="py-3">Payment</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {slicePage(filteredBookings).map((b) => (
+                    <tr key={b.bookingId} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-white">{b.user}</p>
+                        <p className="text-xs text-zinc-400">{b.email}</p>
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-200">{b.movie}</td>
+                      <td className="py-3 pr-4 text-zinc-300 whitespace-nowrap text-xs">
+                        {new Date(b.date).toLocaleDateString()} ·{" "}
+                        {formatTo12Hour(b.startTime)}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-200 text-xs">
+                        {Array.isArray(b.seats) ? b.seats.join(", ") : ""} ({b.category})
+                      </td>
+                      <td className="py-3 pr-4 font-medium text-white tabular-nums">
+                        ₹{Number(b.amount || 0).toLocaleString()}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <StatusPill value={b.bookingStatus} />
+                      </td>
+                      <td className="py-3">
+                        <StatusPill value={b.paymentStatus} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <TablePagination
+            page={page}
+            totalItems={filteredBookings.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        </Card>
+      )}
+
+      {/* PAYMENTS TAB */}
+      {activeTab === "payments" && (
+        <Card className="p-5 space-y-4">
+          <TableSearchBar
+            value={searchTerm}
+            onChange={setSearchTerm}
+            placeholder="Search payments by txn ID, user, movie, status..."
+          />
+
+          {filteredPayments.length === 0 ? (
+            <StateMessage
+              variant="empty"
+              title="No payments match"
+              description="Adjust your search query to inspect other transactions."
+            />
+          ) : (
+            <div className="overflow-x-auto cinema-scrollbar">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                    <th className="py-3 pr-4">Txn ID</th>
+                    <th className="py-3 pr-4">User</th>
+                    <th className="py-3 pr-4">Movie</th>
+                    <th className="py-3 pr-4">Amount</th>
+                    <th className="py-3 pr-4">Provider</th>
+                    <th className="py-3 pr-4">Status</th>
+                    <th className="py-3">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {slicePage(filteredPayments).map((p) => (
+                    <tr key={p.transactionId} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4 font-mono text-xs text-zinc-300">
+                        {p.transactionId}
+                      </td>
+                      <td className="py-3 pr-4 text-white">{p.user}</td>
+                      <td className="py-3 pr-4 text-zinc-300">{p.movie}</td>
+                      <td className="py-3 pr-4 font-medium text-white tabular-nums">
+                        ₹{Number(p.amount || 0).toLocaleString()}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-300 capitalize">
+                        {p.provider}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <StatusPill value={p.status} />
+                      </td>
+                      <td className="py-3 text-xs text-zinc-400 whitespace-nowrap">
+                        {new Date(p.date).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <TablePagination
+            page={page}
+            totalItems={filteredPayments.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        </Card>
+      )}
+
+      {/* USERS TAB */}
+      {activeTab === "users" && (
+        <Card className="p-5 space-y-4">
+          <TableSearchBar
+            value={searchTerm}
+            onChange={setSearchTerm}
+            placeholder="Search users by name, email, role..."
+          />
+
+          {filteredUsers.length === 0 ? (
+            <StateMessage
+              variant="empty"
+              title="No users match"
+              description="Try another name or email."
+            />
+          ) : (
+            <div className="overflow-x-auto cinema-scrollbar">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-zinc-400">
+                    <th className="py-3 pr-4">Name</th>
+                    <th className="py-3 pr-4">Email</th>
+                    <th className="py-3 pr-4">Role</th>
+                    <th className="py-3 pr-4">Bookings</th>
+                    <th className="py-3">Total Spent</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {slicePage(filteredUsers).map((u) => (
+                    <tr key={u.userId} className="hover:bg-white/[0.02]">
+                      <td className="py-3 pr-4 font-medium text-white">
+                        {u.name}
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-300">{u.email}</td>
+                      <td className="py-3 pr-4">
+                        <StatusPill value={u.role} />
+                      </td>
+                      <td className="py-3 pr-4 text-zinc-200 tabular-nums">
+                        {u.totalBookings}
+                      </td>
+                      <td className="py-3 font-medium text-white tabular-nums">
+                        ₹{Number(u.totalAmountSpent || 0).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <TablePagination
+            page={page}
+            totalItems={filteredUsers.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        </Card>
+      )}
+
+      {/* SEAT MAP MODAL */}
+      <Modal
+        isOpen={Boolean(seatMapModal)}
+        onClose={() => setSeatMapModal(null)}
+        title={seatMapModal?.movieTitle || "Schedule Seat Map"}
+        maxWidth="max-w-4xl"
+      >
+        {seatMapModal && (
+          <div className="space-y-5 max-h-[75vh] overflow-y-auto cinema-scrollbar pr-1">
+            <p className="text-xs text-zinc-400">
+              {seatMapModal.date} · {formatTo12Hour(seatMapModal.showTime)}
+            </p>
+            {(seatMapModal.categories || []).map((cat) => (
+              <div
+                key={cat.type}
+                className="rounded-xl bg-[#0B0B0F] border border-white/[0.08] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-heading font-semibold uppercase tracking-wider text-white">
+                    {cat.type}
+                  </span>
+                  <span className="text-zinc-400">₹{cat.price}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(cat.seats || []).map((seat) => (
+                    <span
+                      key={seat.seatNumber}
+                      title={
+                        seat.isBooked && seat.bookedBy
+                          ? `Booked by ${seat.bookedBy.name} (${seat.bookedBy.email})`
+                          : "Available"
+                      }
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium border ${
+                        seat.isBooked
+                          ? "bg-[#E11D48]/20 border-[#E11D48]/50 text-rose-200"
+                          : "bg-[#15151C] border-white/10 text-zinc-300"
+                      }`}
+                    >
+                      {seat.seatNumber}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

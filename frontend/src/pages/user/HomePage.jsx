@@ -1,12 +1,26 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
-import { LuExternalLink } from "react-icons/lu";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  LuCalendar,
+  LuClock,
+  LuExternalLink,
+  LuGlobe,
+  LuPlay,
+  LuStar,
+  LuTicket,
+} from "react-icons/lu";
 import { api } from "../../utils/axios";
 import HeroBanner from "../../components/HeroBanner";
 import PublicMovieList from "../../components/PublicMovieList";
 import Modal from "../../components/ui/Modal";
+import Button from "../../components/ui/Button";
+import PosterImage from "../../components/ui/PosterImage";
 import { HeroSkeleton } from "../../components/ui/Skeleton";
-import { getYouTubeEmbedUrl } from "../../utils/movieHelpers";
+import {
+  formatDuration,
+  formatReleaseDate,
+  getYouTubeEmbedUrl,
+} from "../../utils/movieHelpers";
 
 const HomePage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -20,6 +34,7 @@ const HomePage = () => {
   const [languageFilter, setLanguageFilter] = useState("");
   const [genreFilter, setGenreFilter] = useState("");
   const [trailerMovie, setTrailerMovie] = useState(null);
+  const [detailsMovie, setDetailsMovie] = useState(null);
 
   const fetchMovies = useCallback(async () => {
     setLoading(true);
@@ -119,7 +134,7 @@ const HomePage = () => {
           !error && (
             <HeroBanner
               movies={featuredMovies}
-              onWatchTrailer={setTrailerMovie}
+              onOpenDetails={setDetailsMovie}
             />
           )
         ))}
@@ -154,6 +169,94 @@ const HomePage = () => {
         onRetry={fetchMovies}
         onWatchTrailer={setTrailerMovie}
       />
+
+      {/* Movie Details Quick-Preview Modal */}
+      <Modal
+        isOpen={Boolean(detailsMovie)}
+        onClose={() => setDetailsMovie(null)}
+        title={detailsMovie?.title || "Movie Details"}
+      >
+        {detailsMovie && (
+          <div className="flex flex-col sm:flex-row gap-5">
+            <div className="w-32 sm:w-40 aspect-[2/3] rounded-xl overflow-hidden border border-white/15 bg-[#1D1D27] shrink-0 mx-auto sm:mx-0">
+              <PosterImage
+                src={detailsMovie.poster?.url}
+                alt={`${detailsMovie.title} poster`}
+                title={detailsMovie.title}
+              />
+            </div>
+            <div className="flex-1 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {Array.isArray(detailsMovie.genre) &&
+                  detailsMovie.genre.map((g) => (
+                    <span
+                      key={g}
+                      className="px-2.5 py-0.5 rounded-full bg-white/[0.07] border border-white/10 text-xs text-zinc-300"
+                    >
+                      {g}
+                    </span>
+                  ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-300">
+                {detailsMovie.language && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <LuGlobe className="w-3.5 h-3.5 text-zinc-400" />
+                    {detailsMovie.language}
+                  </span>
+                )}
+                {formatDuration(detailsMovie.duration) && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <LuClock className="w-3.5 h-3.5 text-zinc-400" />
+                    {formatDuration(detailsMovie.duration)}
+                  </span>
+                )}
+                {formatReleaseDate(detailsMovie.releaseDate) && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <LuCalendar className="w-3.5 h-3.5 text-zinc-400" />
+                    {formatReleaseDate(detailsMovie.releaseDate)}
+                  </span>
+                )}
+                {Number(detailsMovie.rating) > 0 && (
+                  <span className="inline-flex items-center gap-1 font-medium text-white">
+                    <LuStar className="w-3.5 h-3.5 text-[#E11D48]" />
+                    {Number(detailsMovie.rating).toFixed(1)}
+                  </span>
+                )}
+              </div>
+              {detailsMovie.description && (
+                <p className="text-sm text-zinc-300 leading-relaxed">
+                  {detailsMovie.description}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                <Link
+                  to={`/book/${detailsMovie._id}`}
+                  onClick={() => setDetailsMovie(null)}
+                >
+                  <Button size="sm">
+                    <LuTicket className="w-4 h-4" />
+                    Book Now
+                  </Button>
+                </Link>
+                {detailsMovie.trailerUrl && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const target = detailsMovie;
+                      setDetailsMovie(null);
+                      setTrailerMovie(target);
+                    }}
+                  >
+                    <LuPlay className="w-4 h-4" />
+                    Watch Trailer
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal
         isOpen={Boolean(trailerMovie)}
