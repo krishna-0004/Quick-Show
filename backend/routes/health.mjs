@@ -1,22 +1,25 @@
-import express from 'express';
-import Redis from 'ioredis';
-import { mongo } from 'mongoose';
-import { checkMongoHealth } from '../config/db.mjs';
-import { checkRedisHealth } from '../config/redis.mjs';
+import express from "express";
+import { checkMongoHealth } from "../config/db.mjs";
+import { checkRedisHealth } from "../config/redis.mjs";
 
-const router = express.Router()
+const router = express.Router();
 
-router.get('/', async(req, res) => {
-    const mongo = await checkMongoHealth();
-    const redis = await checkRedisHealth();
+export async function healthHandler(req, res) {
+  const [mongo, redis] = await Promise.all([
+    checkMongoHealth(),
+    checkRedisHealth(),
+  ]);
 
-    res.status(200).json({
-        status: 'ok',
-        mongo,
-        redis,
-        message: "Server is running properlly",
-        timestap: new Date() 
-    });
-});
+  const healthy = Boolean(mongo && redis);
+  res.status(healthy ? 200 : 503).json({
+    status: healthy ? "ok" : "degraded",
+    mongo,
+    redis,
+    message: healthy ? "Server is running properly" : "One or more dependencies are unavailable",
+    timestamp: new Date().toISOString(),
+  });
+}
+
+router.get("/", healthHandler);
 
 export default router;
