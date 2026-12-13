@@ -4,95 +4,112 @@ import helmet from "helmet";
 import cors from "cors";
 import compression from "compression";
 import mongoSanitize from "express-mongo-sanitize";
-import xss from "xss"; // ✅ modern XSS sanitizer
+import xss from "xss";
 import hpp from "hpp";
 import morgan from "morgan";
 
-// Create a reusable XSS filter instance
 const xssFilter = new xss.FilterXSS();
+
+export function getAllowedOrigins() {
+  const configured = [
+    process.env.FRONTEND_URL,
+    ...(process.env.ALLOWED_ORIGINS || "").split(","),
+  ]
+    .map((origin) => (origin || "").trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  if (process.env.NODE_ENV !== "production") {
+    configured.push(
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:4173",
+      "http://127.0.0.1:4173"
+    );
+  }
+
+  return new Set(configured);
+}
 
 /**
  * applySecurity
- * - Applies global security middlewares to the Express app
- * - Protects against common web vulnerabilities (XSS, CSRF, NoSQL Injection, HPP, etc.)
+ * - Applies HTTP headers, CORS, compression, and logging before body parsing
  */
 export const applySecurity = (app) => {
-  // =======================
-  // Helmet → Secure HTTP headers
-  // =======================
   app.use(
     helmet({
-      crossOriginEmbedderPolicy: false, // disable COEP (useful for dev/if breaking embeds)
+      crossOriginEmbedderPolicy: false,
       contentSecurityPolicy: {
         useDefaults: true,
         directives: {
-          "img-src": ["'self'", "data:", "https:"], // allow images from self, data URIs, HTTPS
+          "img-src": ["'self'", "data:", "https:"],
           "frame-src": [
             "'self'",
             "https://www.youtube.com",
             "https://player.vimeo.com",
-          ], // allow embedding YouTube/Vimeo
-          "media-src": ["'self'", "https:"], // allow media from self + HTTPS
+          ],
+          "media-src": ["'self'", "https:"],
         },
       },
     })
   );
 
-  // =======================
-  // CORS → Control frontend access
-  // =======================
   app.use(
     cors({
-      origin: [
-        process.env.FRONTEND_URL,
-        "http://localhost:5173", // ✅ Add your live frontend domain
-      ], // only allow your frontend
-      credentials: true, // allow cookies/credentials
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const normalized = origin.trim().replace(/\/+$/, "");
+        const allowed = getAllowedOrigins();
+        if (allowed.has(normalized)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     })
   );
 
-  // =======================
-  // Compression → Gzip responses
-  // =======================
   app.use(compression());
 
-  // =======================
-  // Sanitization (NoSQL Injection + XSS)
-  // =======================
-  app.use((req, res, next) => {
-    // Prevent MongoDB operator injection ($gt, $ne, etc.)
-    if (req.body) mongoSanitize.sanitize(req.body);
-    if (req.params) mongoSanitize.sanitize(req.params);
+  if (process.env.NODE_ENV !== "production") app.use(morgan("dev"));
+};
 
-    // XSS sanitize body & params recursively
-    // (skip req.query for flexibility in search/filter APIs)
-    if (req.body) req.body = deepXssSanitize(req.body, xssFilter);
-    if (req.params) req.params = deepXssSanitize(req.params, xssFilter);
+/**
+ * applyInputSanitizers
+ * - Must be mounted AFTER express.json() so req.body is populated
+ */
+export const applyInputSanitizers = (app) => {
+  app.use((req, _res, next) => {
+    // Preserve raw Buffer bodies (e.g. Razorpay webhook signature verification)
+    if (req.body && !Buffer.isBuffer(req.body)) {
+      mongoSanitize.sanitize(req.body);
+      req.body = deepXssSanitize(req.body, xssFilter);
+    }
+
+    if (req.params) {
+      mongoSanitize.sanitize(req.params);
+      const cleanParams = deepXssSanitize(req.params, xssFilter);
+      Object.assign(req.params, cleanParams);
+    }
+
+    if (req.query && typeof req.query === "object") {
+      mongoSanitize.sanitize(req.query);
+      for (const key of Object.keys(req.query)) {
+        req.query[key] = deepXssSanitize(req.query[key], xssFilter);
+      }
+    }
 
     next();
   });
 
-  // =======================
-  // HPP → Prevent HTTP Parameter Pollution
-  // =======================
   app.use(hpp());
-
-  // =======================
-  // Logging (dev only)
-  // =======================
-  if (process.env.NODE_ENV !== "production") app.use(morgan("dev"));
 };
 
-// =======================
-// Helper: Deep Sanitize Objects
-// Recursively applies XSS filter to all strings in objects/arrays
-// =======================
 function deepXssSanitize(obj, filter) {
-  if (typeof obj === "string") return filter.process(obj); // sanitize strings
+  if (typeof obj === "string") return filter.process(obj);
   if (Array.isArray(obj))
-    return obj.map((item) => deepXssSanitize(item, filter)); // sanitize arrays
+    return obj.map((item) => deepXssSanitize(item, filter));
   if (obj && typeof obj === "object") {
     const sanitized = {};
     for (const key in obj) {
@@ -100,5 +117,5 @@ function deepXssSanitize(obj, filter) {
     }
     return sanitized;
   }
-  return obj; // return primitives untouched
+  return obj;
 }

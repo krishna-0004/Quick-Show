@@ -1,6 +1,6 @@
 import express from "express";
 import passport from "./config/passport.mjs";
-import { applySecurity } from "./middlewares/security.mjs";
+import { applySecurity, applyInputSanitizers } from "./middlewares/security.mjs";
 import { globalLimiter } from "./middlewares/rateLimit.mjs";
 
 const app = express();
@@ -8,7 +8,7 @@ const app = express();
 // ======= Trust proxy =======
 app.set("trust proxy", 1); // important for deployed environment
 
-// ======= Security middlewares =======
+// ======= Security headers & CORS =======
 applySecurity(app);
 
 // ======= Razorpay raw body =======
@@ -23,6 +23,9 @@ app.use(
 
 // JSON parser for all other routes
 app.use(express.json({ limit: "200kb" }));
+
+// ======= Input sanitization AFTER body parsing =======
+applyInputSanitizers(app);
 
 // Passport
 app.use(passport.initialize());
