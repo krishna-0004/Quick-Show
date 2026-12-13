@@ -33,7 +33,15 @@ async function audit(formFactor) {
                 deviceScaleFactor: 1,
                 disabled: false,
               },
-              throttlingMethod: "devtools",
+              throttlingMethod: "simulate",
+              throttling: {
+                rttMs: 40,
+                throughputKbps: 10240,
+                cpuSlowdownMultiplier: 1,
+                requestLatencyMs: 0,
+                downloadThroughputKbps: 0,
+                uploadThroughputKbps: 0,
+              },
             },
           }
         : undefined;

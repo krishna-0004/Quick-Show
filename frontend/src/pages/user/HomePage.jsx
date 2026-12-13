@@ -92,7 +92,7 @@ const HomePage = () => {
   useEffect(() => {
     const heroPoster = featuredMovies[0]?.poster?.url;
     if (!heroPoster) return;
-    const href = optimizeImageUrl(heroPoster, 480);
+    const href = optimizeImageUrl(heroPoster, 640);
     let link = document.querySelector('link[data-qs-hero-preload="true"]');
     if (!link) {
       link = document.createElement("link");

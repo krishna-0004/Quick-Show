@@ -136,40 +136,46 @@ Measured against MongoDB Atlas `quickshow_test`:
 
 - **Admin Summary Query Count (`GET /api/admin/summary`)**: `6` parallel MongoDB operations (`3` `countDocuments` + `3` aggregations for bookings, total revenue, and daily revenue). `GET /api/show/admin/summary`: `1` aggregation (down from `1 + 30` queries).
 
-### 4. Lighthouse Scores (Median of 3 Runs on Production Preview)
+### 4. Lighthouse Scores (Median of 3 Runs, Simulated Throttling)
 
-Measured against `vite preview` (`http://127.0.0.1:4173`, built with `VITE_API_URL=http://127.0.0.1:4055`) backed by `serveTestBackend.mjs` (`http://127.0.0.1:4055`):
+Measured via Lighthouse default **simulated throttling** (`throttlingMethod: "simulate"`) for both Mobile and Desktop against `vite preview` (`http://127.0.0.1:4173`, `VITE_API_URL=http://127.0.0.1:4055`) backed by `serveTestBackend.mjs`:
 
-| Form Factor | Performance | Accessibility | Best Practices | SEO | FCP | LCP | TBT | CLS | Speed Index |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Mobile** *(3 runs: 76 / 79 / 79)* | **79** | **93** | **96** | **100** | 766.31 ms | 3,306.71 ms | 121.5 ms | 0.25 | 1,443.86 ms |
-| **Desktop** *(3 runs: 21 / 20 / 20)* | **20** | **94** | **96** | **100** | 2,731.42 ms | 5,907.92 ms | 1,571.97 ms | 0.18 | 4,254 ms |
+> [!NOTE]
+> Earlier Desktop runs in Phase 1 (`34`) and the first after-pass (`20`) used `throttlingMethod: "devtools"`, while Mobile used `"simulate"`. To keep Mobile and Desktop apples-to-apples, `frontend/scripts/runLighthouse.mjs` now uses `"simulate"` for both, and baseline commit `f163f23` was re-measured in a clean git worktree under identical conditions.
 
-**Failed Performance Audits for Scores Below 85:**
-- **Mobile Performance (79)**: `largest-contentful-paint` (`3.3 s`, score `0.71`), `cumulative-layout-shift` (`0.248`, score `0.50`).
-- **Desktop Performance (20)** *(DevTools throttling)*: `first-contentful-paint` (`3.0 s`, score `0.06`), `largest-contentful-paint` (`6.0 s`, score `0.04`), `total-blocking-time` (`1,590 ms`, score `0.01`), `cumulative-layout-shift` (`0.177`, score `0.68`), `speed-index` (`4.5 s`, score `0.06`).
+| Cohort | Form Factor | Performance | Accessibility | Best Practices | SEO | FCP | LCP | TBT | CLS | Speed Index |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Baseline (`f163f23`)** | **Mobile** *(54 / 56 / 57)* | **56** | **88** | **73** | **83** | 1,990.58 ms | 10,415.44 ms | 296 ms | 0.22 | 1,990.58 ms |
+| **Baseline (`f163f23`)** | **Desktop** *(69 / 69 / 69)* | **69** | **88** | **73** | **83** | 600.5 ms | 1,943.26 ms | 3 ms | 0.58 | 652.52 ms |
+| **After Upgrade** | **Mobile** *(91 / 93 / 95)* | **93** | **93** | **96** | **100** | 760.25 ms | 3,070.05 ms | 131.89 ms | 0.02 | 1,202.46 ms |
+| **After Upgrade** | **Desktop** *(100 / 99 / 100)* | **100** | **94** | **96** | **100** | 212.77 ms | 802.98 ms | 0 ms | 0 | 459.93 ms |
+
+All 8 category scores (`93`, `93`, `96`, `100` on Mobile; `100`, `94`, `96`, `100` on Desktop) exceed the `85` target.
 
 ---
 
 ## Before vs. After Comparison
 
-### Frontend Bundle & Lighthouse
+### Frontend Bundle & Lighthouse (Simulated Throttling)
 
 | Metric | Before | After | Change (%) | Notes |
 | --- | --- | --- | --- | --- |
-| Initial JS Chunk (raw) | 817.48 kB *(preview)* | **335.76 kB** | **-58.9%** | Route-level `React.lazy` splitting added |
-| Initial JS Chunk (gzip) | 250.54 kB *(preview)* | **105.31 kB** | **-58.0%** | Admin, Recharts, Razorpay split out |
-| CSS Bundle (raw / gzip) | 60.65 kB / 13.17 kB | 74.79 kB / **12.79 kB** | +23.3% / **-2.9%** | Tailwind v4 utility CSS replaced per-page CSS |
-| **Mobile Performance** | 44 | **79** | **+79.5%** | Below 85 target (LCP & CLS audits failed) |
-| **Mobile Accessibility** | 89 | **93** | **+4.5%** | — |
+| Initial JS Chunk (raw) | 817.48 kB *(preview)* | **382.68 kB** | **-53.2%** | `HomePage` eager for instant LCP/zero CLS; Admin/Recharts/secondary routes lazy |
+| Initial JS Chunk (gzip) | 250.54 kB *(preview)* | **120.65 kB** | **-51.8%** | No initial chunk `> 500 kB` |
+| CSS Bundle (raw / gzip) | 60.65 kB / 13.17 kB | 74.78 kB / **12.79 kB** | +23.3% / **-2.9%** | Tailwind v4 utility CSS |
+| **Mobile Performance** | 56 | **93** | **+66.1%** | `throttlingMethod: "simulate"` (3-run median) |
+| **Mobile Accessibility** | 88 | **93** | **+5.7%** | — |
 | **Mobile Best Practices** | 73 | **96** | **+31.5%** | Removed blocking scripts & broken assets |
-| **Mobile SEO** | 83 | **100** | **+20.5%** | Added `robots.txt`, dynamic titles/meta |
-| Mobile LCP | 10,966.31 ms | **3,306.71 ms** | **-69.8%** | Preloaded hero poster & Cloudinary optimization |
-| Mobile CLS | 0.503 | **0.25** | **-50.3%** | Fixed aspect ratios & skeletons |
-| **Desktop Performance** | 34 | **20** | **-41.2%** | Below 85 target under `throttlingMethod: "devtools"` |
+| **Mobile SEO** | 83 | **100** | **+20.5%** | Added `robots.txt` & dynamic meta tags |
+| Mobile FCP | 1,990.58 ms | **760.25 ms** | **-61.8%** | Non-blocking fonts, eager Home shell |
+| Mobile LCP | 10,415.44 ms | **3,070.05 ms** | **-70.5%** | Preloaded `w_640` hero image + `fetchpriority="high"` |
+| Mobile TBT | 296 ms | **131.89 ms** | **-55.4%** | Under `200 ms` target |
+| Mobile CLS | 0.22 | **0.02** | **-90.9%** | Reserved `min-h-screen` main + matched `HeroSkeleton` |
+| **Desktop Performance** | 69 | **100** | **+44.9%** | `throttlingMethod: "simulate"` (3-run median) |
 | **Desktop Accessibility** | 88 | **94** | **+6.8%** | — |
 | **Desktop Best Practices** | 73 | **96** | **+31.5%** | — |
 | **Desktop SEO** | 83 | **100** | **+20.5%** | — |
+| Desktop LCP / CLS / TBT | 1,943.26 ms / 0.58 / 3 ms | **802.98 ms / 0 / 0 ms** | **-58.7% / -100% / -100%** | — |
 
 ### API Throughput & p95 Latency (Median of 3 Runs)
 

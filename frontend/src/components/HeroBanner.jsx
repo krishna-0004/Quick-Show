@@ -85,6 +85,10 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
         <div className="flex">
           {slides.map((movie, idx) => {
             const isActive = idx === selectedIndex;
+            const prevIndex = (selectedIndex - 1 + slides.length) % slides.length;
+            const nextIndex = (selectedIndex + 1) % slides.length;
+            const shouldRenderMedia =
+              idx === selectedIndex || idx === prevIndex || idx === nextIndex;
             const durationLabel = formatDuration(movie.duration);
             const hasRating = Number(movie.rating) > 0;
             const isBookable =
@@ -98,17 +102,17 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
                 aria-label={`${idx + 1} of ${slides.length}: ${movie.title}`}
                 className="relative flex-[0_0_100%] min-w-0 min-h-[380px] sm:min-h-[450px] lg:min-h-[500px] flex items-center"
               >
-                {/* Full-bleed Backdrop with smooth zoom */}
+                {/* Full-bleed Backdrop (only mounted for visible & adjacent slides) */}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 pointer-events-none overflow-hidden"
                 >
-                  {movie.poster?.url && (
+                  {shouldRenderMedia && movie.poster?.url && (
                     <img
-                      src={optimizeImageUrl(movie.poster.url, 800)}
+                      src={optimizeImageUrl(movie.poster.url, 640)}
                       alt=""
-                      width={800}
-                      height={500}
+                      width={640}
+                      height={400}
                       loading={idx === 0 ? "eager" : "lazy"}
                       fetchPriority={idx === 0 ? "high" : undefined}
                       decoding={idx === 0 ? "sync" : "async"}
@@ -212,14 +216,16 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
                       aria-label={`View showtimes for ${movie.title}`}
                       className="block w-48 lg:w-60 aspect-[2/3] rounded-2xl overflow-hidden border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] bg-[#15151C] hover:scale-[1.02] transition-transform duration-300"
                     >
-                      <PosterImage
-                        src={movie.poster?.url}
-                        alt={`${movie.title} poster`}
-                        title={movie.title}
-                        width={480}
-                        height={720}
-                        priority={idx === 0}
-                      />
+                      {shouldRenderMedia && (
+                        <PosterImage
+                          src={movie.poster?.url}
+                          alt={`${movie.title} poster`}
+                          title={movie.title}
+                          width={480}
+                          height={720}
+                          priority={idx === 0}
+                        />
+                      )}
                     </Link>
                   </div>
                 </div>

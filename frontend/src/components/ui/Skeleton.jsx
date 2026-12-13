@@ -24,7 +24,7 @@ export const MovieGridSkeleton = ({ count = 8 }) => (
 );
 
 export const HeroSkeleton = () => (
-  <div className="relative rounded-3xl overflow-hidden bg-[#15151C] border border-white/[0.06] p-6 sm:p-10 lg:p-14 min-h-[420px] flex items-center">
+  <div className="relative rounded-3xl overflow-hidden bg-[#15151C] border border-white/[0.06] p-6 sm:p-10 lg:p-14 min-h-[380px] sm:min-h-[450px] lg:min-h-[500px] flex items-center">
     <div className="w-full max-w-2xl space-y-4">
       <SkeletonBlock className="h-6 w-28 rounded-full" />
       <SkeletonBlock className="h-12 w-3/4" />

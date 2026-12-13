@@ -8,9 +8,9 @@ import DashboardLayout from "./components/Admin/DashboardLayout";
 import Loader from "./components/Loader";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
+import HomePage from "./pages/user/HomePage";
 import Footer from "./components/Footer";
 
-const HomePage = lazy(() => import("./pages/user/HomePage"));
 const BookingPage = lazy(() => import("./pages/user/BookingPage"));
 const AboutUs = lazy(() => import("./pages/user/AboutUs"));
 const Contact = lazy(() => import("./pages/user/Contact"));
@@ -26,7 +26,7 @@ function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#0B0B0F]">
       <Navbar />
-      <main className="flex-1">
+      <main className="flex-1 min-h-screen">
         <Suspense
           fallback={
             <div className="min-h-[60vh] flex items-center justify-center">
