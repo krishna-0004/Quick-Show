@@ -182,7 +182,7 @@ export const getSeatMapDetails = async (req, res) => {
 
     res.json({
       success: true,
-      movieTitle: schedule.movieId.title,
+      movieTitle: schedule.movieId?.title || "Deleted Movie",
       showTime: `${schedule.startTime} - ${schedule.endTime}`,
       date: schedule.date,
       seatCategories: schedule.seatCategories,

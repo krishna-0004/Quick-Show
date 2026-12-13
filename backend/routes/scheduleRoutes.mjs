@@ -46,13 +46,25 @@ const createScheduleSchema = z.object({
 const updateScheduleSchema = createScheduleSchema.partial();
 
 /**
+ * Admin static/nested routes (registered BEFORE /:id to prevent shadowing)
+ */
+router.get("/admin/summary", requireAuth, requireRole("admin"), getScheduleSummary);
+router.get(
+  "/admin/:scheduleId/seats",
+  requireAuth,
+  requireRole("admin"),
+  validate({ params: scheduleIdParamSchema }),
+  getScheduleSeatMap
+);
+
+/**
  * Public Routes
  */
 router.get("/", scheduleLimiter, validate({ query: scheduleQuerySchema }), getSchedules);
 router.get("/:id", scheduleLimiter, validate({ params: idParamSchema }), getScheduleById);
 
 /**
- * Admin Routes
+ * Admin CRUD Routes
  */
 router.post(
   "/",
@@ -74,15 +86,6 @@ router.delete(
   requireRole("admin"),
   validate({ params: idParamSchema }),
   deleteSchedule
-);
-
-router.get("/admin/summary", requireAuth, requireRole("admin"), getScheduleSummary);
-router.get(
-  "/admin/:scheduleId/seats",
-  requireAuth,
-  requireRole("admin"),
-  validate({ params: scheduleIdParamSchema }),
-  getScheduleSeatMap
 );
 
 export default router;

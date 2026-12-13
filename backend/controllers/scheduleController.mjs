@@ -39,6 +39,9 @@ export const createSchedule = async (req, res) => {
     const existingSchedules = await Schedule.find({ date: new Date(date) });
     const newStart = timeToMinutes(startTime);
     const newEnd = timeToMinutes(endTime);
+    if (newEnd <= newStart) {
+      return res.status(400).json({ success: false, message: "End time must be after start time" });
+    }
 
     for (let s of existingSchedules) {
       const sStart = timeToMinutes(s.startTime);
@@ -131,6 +134,9 @@ export const updateSchedule = async (req, res) => {
     const existingSchedules = await Schedule.find({ date: new Date(newDate), _id: { $ne: id } });
     const newStart = timeToMinutes(newStartTime);
     const newEnd = timeToMinutes(newEndTime);
+    if (newEnd <= newStart) {
+      return res.status(400).json({ success: false, message: "End time must be after start time" });
+    }
 
     for (let s of existingSchedules) {
       const sStart = timeToMinutes(s.startTime);
@@ -146,17 +152,62 @@ export const updateSchedule = async (req, res) => {
     schedule.startTime = newStartTime;
     schedule.endTime = newEndTime;
 
-    // Update seats if seat config changes
+    // Update seat categories safely without erasing existing bookings/booked seats
     if (seatCategories) {
-      schedule.seatCategories = seatCategories.map(cat => {
-        const seats = generateSeats(cat.rows, cat.cols);
-        return {
-          ...cat,
-          totalSeats: seats.length,
-          availableSeats: seats.length,
-          seats,
-        };
-      });
+      const hasActiveBookings = Boolean(
+        await Booking.exists({
+          scheduleId: id,
+          bookingStatus: { $in: ["confirmed", "locked"] },
+        })
+      );
+      const existingByType = new Map(
+        schedule.seatCategories.map((c) => [c.type, c])
+      );
+      const incomingTypes = new Set(seatCategories.map((c) => c.type));
+
+      for (const existingCat of schedule.seatCategories) {
+        const catHasBookedSeats = existingCat.seats.some((s) => s.isBooked);
+        if ((catHasBookedSeats || hasActiveBookings) && !incomingTypes.has(existingCat.type)) {
+          return res.status(409).json({
+            success: false,
+            message: `Cannot remove seat category "${existingCat.type}" with existing bookings`,
+          });
+        }
+      }
+
+      const updatedCategories = [];
+      for (const cat of seatCategories) {
+        const existingCat = existingByType.get(cat.type);
+        const catHasBookedSeats = existingCat?.seats?.some((s) => s.isBooked) || false;
+
+        if (existingCat && (catHasBookedSeats || hasActiveBookings)) {
+          if (cat.rows !== existingCat.rows || cat.cols !== existingCat.cols) {
+            return res.status(409).json({
+              success: false,
+              message: `Cannot resize seat category "${cat.type}" with existing bookings`,
+            });
+          }
+          updatedCategories.push({
+            type: existingCat.type,
+            price: cat.price,
+            rows: existingCat.rows,
+            cols: existingCat.cols,
+            totalSeats: existingCat.totalSeats,
+            availableSeats: existingCat.availableSeats,
+            seats: existingCat.seats,
+          });
+        } else {
+          const seats = generateSeats(cat.rows, cat.cols);
+          updatedCategories.push({
+            ...cat,
+            totalSeats: seats.length,
+            availableSeats: seats.length,
+            seats,
+          });
+        }
+      }
+
+      schedule.seatCategories = updatedCategories;
     }
 
     await schedule.save();
@@ -214,7 +265,7 @@ export const getScheduleSummary = async (req, res) => {
 
         return {
           scheduleId: schedule._id,
-          movieTitle: schedule.movieId.title,
+          movieTitle: schedule.movieId?.title || "Deleted Movie",
           date: schedule.date,
           startTime: schedule.startTime,
           endTime: schedule.endTime,
@@ -281,7 +332,7 @@ export const getScheduleSeatMap = async (req, res) => {
       success: true,
       schedule: {
         scheduleId: schedule._id,
-        movieTitle: schedule.movieId.title,
+        movieTitle: schedule.movieId?.title || "Deleted Movie",
         date: schedule.date,
         startTime: schedule.startTime,
         endTime: schedule.endTime,
