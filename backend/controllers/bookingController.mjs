@@ -51,19 +51,26 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
 
   let booking;
   let alreadyConfirmed = false;
+  let refundRequired = false;
+  let refundReason = null;
+  const lockTtlMs =
+    parseInt(process.env.BOOKING_LOCK_TTL_SECONDS || "300", 10) * 1000;
+
   const session = await mongoose.startSession();
   try {
     // Re-check idempotency after acquiring mutex (in case a concurrent request just finished)
     if (await redis.get(idempotencyKey)) {
       const existing = await Booking.findOne({ _id: bookingId, userId });
-      return { alreadyConfirmed: true, booking: existing };
+      return {
+        alreadyConfirmed: existing?.bookingStatus === "confirmed",
+        refundRequired: Boolean(existing?.refundRequired),
+        reason: existing?.refundReason || null,
+        booking: existing,
+      };
     }
 
     await session.withTransaction(async () => {
-      booking = await Booking.findOne({ _id: bookingId, userId })
-        .session(session)
-        .populate("scheduleId");
-
+      booking = await Booking.findOne({ _id: bookingId, userId }).session(session);
       if (!booking) throw new Error("Booking not found");
 
       if (booking.bookingStatus === "confirmed" && booking.paymentStatus === "success") {
@@ -71,29 +78,101 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
         return;
       }
 
-      if (booking.bookingStatus !== "locked") throw new Error("Booking not in locked state");
+      if (booking.refundRequired || booking.paymentStatus === "refund_required") {
+        refundRequired = true;
+        refundReason = booking.refundReason || "Seat lock expired; flagged for refund";
+        return;
+      }
 
       // Use Math.abs to avoid tiny floating point mismatch
       if (Math.abs(amount - booking.amountExpected) > 0.01) {
         throw new Error(`Amount mismatch. Expected: ${booking.amountExpected}, Got: ${amount}`);
       }
 
-      // Mark seats as booked in Schedule
-      const schedule = booking.scheduleId;
-      const category = schedule.seatCategories.find(c => c.type === booking.category);
-      if (!category) throw new Error("Category not found in schedule");
+      const lockExpired =
+        booking.lockedAt && Date.now() - new Date(booking.lockedAt).getTime() > lockTtlMs;
 
-      for (const seat of booking.seats) {
-        const seatObj = category.seats.find(s => s.seatNumber === seat);
-        if (!seatObj) throw new Error(`Seat ${seat} not found`);
-        if (seatObj.isBooked) throw new Error(`Seat ${seat} already booked`);
-        seatObj.isBooked = true;
+      if (booking.bookingStatus === "cancelled" || lockExpired) {
+        refundRequired = true;
+        refundReason =
+          booking.bookingStatus === "cancelled"
+            ? "Booking was cancelled after lock expiry; payment flagged for refund"
+            : "Seat lock expired before payment confirmation; payment flagged for refund";
+      } else if (booking.bookingStatus !== "locked") {
+        throw new Error("Booking not in locked state");
+      } else {
+        // Atomically book seats in MongoDB ONLY if all requested seats are still unbooked
+        const bookedSchedule = await Schedule.findOneAndUpdate(
+          {
+            _id: booking.scheduleId,
+            seatCategories: {
+              $elemMatch: {
+                type: booking.category,
+                availableSeats: { $gte: booking.seats.length },
+                seats: {
+                  $not: {
+                    $elemMatch: {
+                      seatNumber: { $in: booking.seats },
+                      isBooked: true,
+                    },
+                  },
+                },
+                $and: booking.seats.map((sn) => ({
+                  seats: { $elemMatch: { seatNumber: sn, isBooked: false } },
+                })),
+              },
+            },
+          },
+          {
+            $set: { "seatCategories.$[cat].seats.$[seat].isBooked": true },
+            $inc: { "seatCategories.$[cat].availableSeats": -booking.seats.length },
+          },
+          {
+            session,
+            new: true,
+            arrayFilters: [
+              { "cat.type": booking.category },
+              { "seat.seatNumber": { $in: booking.seats }, "seat.isBooked": false },
+            ],
+          }
+        );
+
+        if (!bookedSchedule) {
+          refundRequired = true;
+          refundReason = "Seats are no longer available; payment flagged for refund";
+        }
       }
 
-      category.availableSeats -= booking.seats.length;
-      await schedule.save({ session });
+      if (refundRequired) {
+        booking.bookingStatus = "cancelled";
+        booking.paymentStatus = "refund_required";
+        booking.refundRequired = true;
+        booking.refundReason = refundReason;
+        booking.amountPaid = amount;
+        await booking.save({ session });
 
-      // Update booking
+        const existingPayment = await Payment.findOne({
+          $or: [{ bookingId }, { transactionId }],
+        }).session(session);
+        if (!existingPayment) {
+          await Payment.create(
+            [
+              {
+                bookingId,
+                userId,
+                amount,
+                provider,
+                transactionId,
+                status: "refund_required",
+              },
+            ],
+            { session }
+          );
+        }
+        return;
+      }
+
+      // Update booking as confirmed
       booking.bookingStatus = "confirmed";
       booking.paymentStatus = "success";
       booking.amountPaid = amount;
@@ -116,15 +195,20 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
       }
     });
 
-    // After transaction: mark idempotent + unlock Redis seats
+    // After transaction: mark idempotent + unlock Redis seats (category-aware & owner-checked)
     if (booking) {
       await redis.set(idempotencyKey, "done", "EX", 3600);
       if (!alreadyConfirmed) {
-        await unlockSeats(booking.scheduleId._id, booking.seats);
+        await unlockSeats(
+          booking.scheduleId,
+          booking.seats,
+          booking.category,
+          booking.lockedBy || null
+        );
       }
     }
 
-    return { alreadyConfirmed, booking };
+    return { alreadyConfirmed, refundRequired, reason: refundReason, booking };
   } catch (err) {
     console.error("confirmBookingInternal error:", err);
     throw err;

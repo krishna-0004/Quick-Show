@@ -19,9 +19,12 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ["pending", "success", "failed"],
+      enum: ["pending", "success", "failed", "refund_required"],
       default: "pending",
     },
+
+    refundRequired: { type: Boolean, default: false },
+    refundReason: { type: String },
 
     lockedBy: { type: String },         // optional owner id from lock
     providerOrderId: { type: String },

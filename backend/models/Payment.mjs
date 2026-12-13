@@ -8,7 +8,7 @@ const paymentSchema = new mongoose.Schema(
     amount: { type: Number, required: true },
     provider: { type: String, enum: ["razorpay", "stripe"], required: true },
     transactionId: { type: String, required: true },
-    status: { type: String, enum: ["success", "failed"], required: true },
+    status: { type: String, enum: ["success", "failed", "refund_required"], required: true },
   },
   { timestamps: true }
 );

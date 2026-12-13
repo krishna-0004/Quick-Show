@@ -130,6 +130,15 @@ export async function razorpayWebhook(req, res) {
         transactionId: paymentId,
       });
 
+      if (result?.refundRequired) {
+        return res.json({
+          status: "refund_required",
+          refundRequired: true,
+          message: result.reason,
+          bookingId: booking._id,
+        });
+      }
+
       return res.json({ status: "ok", duplicate: Boolean(result?.alreadyConfirmed) });
     }
 
@@ -215,13 +224,23 @@ export async function confirmPayment(req, res) {
       return res.status(400).json({ error: "Requested amount mismatch" });
     }
 
-    await confirmBookingInternal({
+    const result = await confirmBookingInternal({
       bookingId,
       userId: ownerId,
       amount: verifiedAmount,
       provider: "razorpay",
       transactionId: paymentId,
     });
+
+    if (result?.refundRequired) {
+      return res.status(409).json({
+        success: false,
+        refundRequired: true,
+        message: result.reason || "Seat lock expired; payment flagged for refund",
+        bookingId: booking._id,
+        transactionId: paymentId,
+      });
+    }
 
     res.json({
       success: true,

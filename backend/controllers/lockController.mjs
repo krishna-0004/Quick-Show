@@ -1,16 +1,28 @@
 import { Booking } from "../models/Booking.mjs";
 import { Schedule } from "../models/Schedule.mjs";
-import { lockSeats, checkLockedSeats } from "../utils/seatLock.mjs";
+import { lockSeats, checkLockedSeats, unlockSeats } from "../utils/seatLock.mjs";
+import crypto from "crypto";
 
 const CUTOFF_MINUTES = parseInt(process.env.BOOKING_CUTOFF_MINUTES || "90", 10);
 
 export async function postLock(req, res, next) {
+  let lockedInRedis = false;
+  let ownerId = null;
+  let scheduleId;
+  let category;
+  let seats;
+
   try {
-    const { scheduleId, category, seats } = req.body;
+    ({ scheduleId, category, seats } = req.body);
     const userId = req.user._id;
 
-    if (!scheduleId || !Array.isArray(seats) || seats.length === 0) {
+    if (!scheduleId || !category || !Array.isArray(seats) || seats.length === 0) {
       return res.status(400).json({ error: "Invalid payload" });
+    }
+
+    // Reject duplicate seats in request
+    if (new Set(seats).size !== seats.length) {
+      return res.status(400).json({ error: "Duplicate seats requested" });
     }
 
     // Fetch schedule
@@ -30,31 +42,41 @@ export async function postLock(req, res, next) {
     const cat = schedule.seatCategories.find(c => c.type === category);
     if (!cat) return res.status(400).json({ error: "Invalid category" });
 
-    const availableSeatNumbers = new Set(cat.seats.map(s => s.seatNumber));
-    const invalidSeats = seats.filter(s => !availableSeatNumbers.has(s));
+    const seatByNumber = new Map(cat.seats.map(s => [s.seatNumber, s]));
+    const invalidSeats = seats.filter(s => !seatByNumber.has(s));
     if (invalidSeats.length) {
       return res.status(400).json({ error: "Invalid seat(s) requested", invalid: invalidSeats });
     }
 
-    // ✅ Check Redis locks for conflicts, category-aware
+    // Reject seats already booked in MongoDB
+    const alreadyBookedSeats = seats.filter(s => seatByNumber.get(s)?.isBooked);
+    if (alreadyBookedSeats.length) {
+      return res.status(409).json({
+        error: "Some seats already booked",
+        bookedSeats: alreadyBookedSeats,
+      });
+    }
+
+    // Check Redis locks for conflicts, category-aware
     const conflicts = await checkLockedSeats(scheduleId, seats, category);
     if (conflicts.length) {
       return res.status(409).json({ error: "Some seats already locked", conflicts });
     }
 
     // Generate unique ownerId
-    const ownerId = `${userId}:${Date.now()}`;
+    ownerId = `${userId}:${Date.now()}:${crypto.randomUUID()}`;
 
-    // ✅ Lock seats in Redis (category-aware)
+    // Lock seats in Redis (per-seat TTL + category-aware)
     const lockRes = await lockSeats(scheduleId, seats, category, ownerId);
     if (!lockRes.success) {
       return res.status(409).json({ error: lockRes.message });
     }
+    lockedInRedis = true;
 
     // Compute expected amount server-side
     const amountExpected = seats.length * cat.price;
 
-    // Create DB booking with transactional safety
+    // Create DB booking; roll back Redis locks if DB write fails
     const booking = await Booking.create({
       userId,
       scheduleId,
@@ -77,6 +99,13 @@ export async function postLock(req, res, next) {
     });
 
   } catch (err) {
+    if (lockedInRedis && scheduleId && category && Array.isArray(seats) && ownerId) {
+      try {
+        await unlockSeats(scheduleId, seats, category, ownerId);
+      } catch (unlockErr) {
+        console.error("Failed to rollback Redis locks after error:", unlockErr);
+      }
+    }
     console.error("postLock error:", err);
     next(err);
   }

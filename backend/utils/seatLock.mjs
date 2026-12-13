@@ -3,43 +3,59 @@ import { ConnectRedis } from "../config/redis.mjs";
 
 const redis = ConnectRedis();
 
-const LOCK_PREFIX = "lock:schedule:"; // lock:schedule:<scheduleId>
 const defaultTTL = parseInt(process.env.BOOKING_LOCK_TTL_SECONDS || "300", 10);
 
-function getLockField(category, seat) {
-  return `${category}:${seat}`; // e.g., "Prime:B2" or "Classic:B2"
+function getPrefix() {
+  return process.env.REDIS_KEY_PREFIX || "";
 }
 
-export async function lockSeats(scheduleId, seats = [], category, ownerId, ttl = defaultTTL) {
-  if (!seats || seats.length === 0) return { success: false, message: "No seats requested" };
+export function getSeatLockKey(scheduleId, category, seat) {
+  return `${getPrefix()}lock:schedule:${scheduleId}:${category}:${seat}`;
+}
 
-  const key = `${LOCK_PREFIX}${scheduleId}`;
-  const lockFields = seats.map((s) => getLockField(category, s));
+const LOCK_SEATS_LUA = `
+  local ttl = tonumber(ARGV[1])
+  local owner = ARGV[2]
+  for i = 1, #KEYS do
+    if redis.call("EXISTS", KEYS[i]) == 1 then
+      return { err = KEYS[i] }
+    end
+  end
+  for i = 1, #KEYS do
+    redis.call("SET", KEYS[i], owner, "EX", ttl)
+  end
+  return "OK"
+`;
 
-  // Lua script same as before, but use lockFields instead of raw seat numbers
-  const lua = `
-    local key = KEYS[1]
-    local ttl = tonumber(ARGV[1])
-    local owner = ARGV[2]
-    local seatsCount = tonumber(ARGV[3])
-    for i=1,seatsCount do
-      local field = ARGV[3 + i]
-      if (redis.call("HEXISTS", key, field) == 1) then
-        return {err = field}
-      end
+const UNLOCK_OWNED_SEATS_LUA = `
+  local owner = ARGV[1]
+  local deleted = 0
+  for i = 1, #KEYS do
+    if redis.call("GET", KEYS[i]) == owner then
+      deleted = deleted + redis.call("DEL", KEYS[i])
     end
-    for i=1,seatsCount do
-      local field = ARGV[3 + i]
-      redis.call("HSET", key, field, owner)
-    end
-    redis.call("EXPIRE", key, ttl)
-    return {"OK"}
-  `;
-  
-  const argv = [ttl.toString(), ownerId, lockFields.length.toString(), ...lockFields];
+  end
+  return deleted
+`;
+
+export async function lockSeats(
+  scheduleId,
+  seats = [],
+  category,
+  ownerId,
+  ttl = defaultTTL
+) {
+  if (!seats || seats.length === 0) {
+    return { success: false, message: "No seats requested" };
+  }
+  if (!category) {
+    return { success: false, message: "Category is required" };
+  }
+
+  const keys = seats.map((s) => getSeatLockKey(scheduleId, category, s));
 
   try {
-    const res = await redis.eval(lua, 1, key, ...argv);
+    await redis.eval(LOCK_SEATS_LUA, keys.length, ...keys, ttl.toString(), ownerId);
     return { success: true, lockedSeats: seats };
   } catch (err) {
     const conflict = err.message || err.toString();
@@ -48,11 +64,9 @@ export async function lockSeats(scheduleId, seats = [], category, ownerId, ttl =
 }
 
 export async function checkLockedSeats(scheduleId, seats = [], category) {
-  if (!seats || seats.length === 0) return [];
-  const key = `${LOCK_PREFIX}${scheduleId}`;
-  const lockFields = seats.map((s) => getLockField(category, s));
-
-  const res = await redis.hmget(key, ...lockFields);
+  if (!seats || seats.length === 0 || !category) return [];
+  const keys = seats.map((s) => getSeatLockKey(scheduleId, category, s));
+  const res = await redis.mget(...keys);
   const conflicts = [];
   for (let i = 0; i < seats.length; i++) {
     if (res[i]) conflicts.push({ seat: seats[i], owner: res[i] });
@@ -60,15 +74,46 @@ export async function checkLockedSeats(scheduleId, seats = [], category) {
   return conflicts;
 }
 
-export async function unlockSeats(scheduleId, seats = [], category) {
-  if (!seats || seats.length === 0) return;
-  const key = `${LOCK_PREFIX}${scheduleId}`;
-  const lockFields = seats.map((s) => getLockField(category, s));
-  await redis.hdel(key, ...lockFields);
+export async function unlockSeats(
+  scheduleId,
+  seats = [],
+  category,
+  expectedOwnerId = null
+) {
+  if (!seats || seats.length === 0 || !category) return 0;
+  const keys = seats.map((s) => getSeatLockKey(scheduleId, category, s));
+  if (expectedOwnerId) {
+    return await redis.eval(
+      UNLOCK_OWNED_SEATS_LUA,
+      keys.length,
+      ...keys,
+      expectedOwnerId
+    );
+  }
+  return await redis.del(...keys);
 }
 
 export async function getLocks(scheduleId) {
-  const key = `${LOCK_PREFIX}${scheduleId}`;
-  return await redis.hgetall(key);
+  const base = `${getPrefix()}lock:schedule:${scheduleId}:`;
+  const locks = {};
+  let cursor = "0";
+  do {
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      `${base}*`,
+      "COUNT",
+      100
+    );
+    cursor = nextCursor;
+    if (keys.length > 0) {
+      const values = await redis.mget(...keys);
+      keys.forEach((fullKey, idx) => {
+        if (values[idx]) {
+          locks[fullKey.slice(base.length)] = values[idx];
+        }
+      });
+    }
+  } while (cursor !== "0");
+  return locks;
 }
-
