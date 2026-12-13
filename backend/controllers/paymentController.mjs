@@ -6,10 +6,34 @@ import { confirmBookingInternal } from "./bookingController.mjs";
 import { sendBookingEmail } from "../utils/sendBookingEmail.mjs";
 import crypto from "crypto";
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
+let razorpayClientOverride = null;
+let razorpayClientInstance = null;
+
+export function setRazorpayClientForTests(client) {
+  razorpayClientOverride = client;
+}
+
+export function getRazorpayClient() {
+  if (razorpayClientOverride) return razorpayClientOverride;
+  if (!razorpayClientInstance) {
+    if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+      throw new Error("Razorpay credentials are not configured");
+    }
+    razorpayClientInstance = new Razorpay({
+      key_id: process.env.RAZORPAY_KEY_ID,
+      key_secret: process.env.RAZORPAY_KEY_SECRET,
+    });
+  }
+  return razorpayClientInstance;
+}
+
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function createOrder(req, res, next) {
   try {
@@ -38,7 +62,7 @@ export async function createOrder(req, res, next) {
 
     const amountPaise = Math.round(expected * 100);
 
-    const order = await razorpay.orders.create({
+    const order = await getRazorpayClient().orders.create({
       amount: amountPaise,
       currency: "INR",
       receipt: booking._id.toString(),
@@ -94,48 +118,92 @@ export async function razorpayWebhook(req, res) {
   }
 }
 
-// ✅ NEW: Confirm payment endpoint called from frontend
-// ✅ NEW: Confirm payment endpoint called from frontend
+// ✅ Confirm payment endpoint called from frontend
 export async function confirmPayment(req, res) {
   try {
-    const { bookingId, paymentId } = req.body;
-    if (!bookingId || !paymentId) {
-      return res.status(400).json({ error: "bookingId and paymentId required" });
+    const bookingId = req.body.bookingId;
+    const paymentId = req.body.paymentId || req.body.razorpay_payment_id;
+    const orderId = req.body.orderId || req.body.razorpay_order_id;
+    const signature = req.body.signature || req.body.razorpay_signature;
+
+    if (!bookingId || !paymentId || !orderId || !signature) {
+      return res.status(400).json({
+        error: "bookingId, orderId, paymentId, and signature are required",
+      });
     }
 
-    const booking = await Booking.findById(bookingId).populate({
-      path: "scheduleId",
-      populate: { path: "movieId", select: "title" },
-    }).populate("userId", "name email"); // populate email & name
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+    if (!keySecret) {
+      return res.status(500).json({ error: "Payment configuration error" });
+    }
+
+    const booking = await Booking.findById(bookingId)
+      .populate({
+        path: "scheduleId",
+        populate: { path: "movieId", select: "title" },
+      })
+      .populate("userId", "name email");
 
     if (!booking) return res.status(404).json({ error: "Booking not found" });
 
+    // Verify booking ownership
+    const ownerId = booking.userId?._id || booking.userId;
+    if (!ownerId || !ownerId.equals(req.user._id)) {
+      return res.status(403).json({ error: "Not your booking" });
+    }
+
+    // Verify provider order ID matches booking
+    if (!booking.providerOrderId || booking.providerOrderId !== orderId) {
+      return res.status(400).json({ error: "Order ID mismatch" });
+    }
+
+    // Verify Razorpay Checkout HMAC signature
+    const expectedSignature = crypto
+      .createHmac("sha256", keySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest("hex");
+
+    if (!timingSafeHexEqual(signature, expectedSignature)) {
+      return res.status(400).json({ error: "Invalid payment signature" });
+    }
+
+    // Verify payment details & amount from Razorpay API
+    const payment = await getRazorpayClient().payments.fetch(paymentId);
+    if (!payment || payment.order_id !== orderId) {
+      return res.status(400).json({ error: "Payment order mismatch" });
+    }
+    if (payment.status !== "captured" && payment.status !== "authorized") {
+      return res.status(400).json({ error: "Payment is not captured" });
+    }
+    if (payment.currency && payment.currency !== "INR") {
+      return res.status(400).json({ error: "Invalid payment currency" });
+    }
+
+    const verifiedAmount = Number(payment.amount) / 100;
+    if (
+      !Number.isFinite(verifiedAmount) ||
+      Math.abs(verifiedAmount - booking.amountExpected) > 0.01
+    ) {
+      return res.status(400).json({ error: "Payment amount mismatch" });
+    }
+    if (
+      req.body.amount !== undefined &&
+      Math.abs(Number(req.body.amount) - booking.amountExpected) > 0.01
+    ) {
+      return res.status(400).json({ error: "Requested amount mismatch" });
+    }
+
     await confirmBookingInternal({
       bookingId,
-      userId: booking.userId._id,
-      amount: booking.amountExpected,
+      userId: ownerId,
+      amount: verifiedAmount,
       provider: "razorpay",
       transactionId: paymentId,
     });
 
-    // Commented out email sending for now
-    /*
-    await sendBookingEmail({
-      email: booking.userId.email,
-      fullName: booking.userId.name || "User",
-      bookingId: booking._id,
-      movieName: booking.scheduleId.movieId.title,
-      showDateTime: booking.scheduleId.showDateTime,
-      seatType: booking.category,
-      seats: booking.seats,
-      totalAmount: booking.amountPaid,
-      transactionId: paymentId, // pass transactionId for email/template
-    });
-    */
-
-    res.json({ 
-      success: true, 
-      message: "Booking confirmed", // removed "email sent"
+    res.json({
+      success: true,
+      message: "Booking confirmed",
       bookingId: booking._id,
       transactionId: paymentId,
     });

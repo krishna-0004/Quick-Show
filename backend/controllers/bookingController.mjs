@@ -15,7 +15,8 @@ import crypto from "crypto";
  */
 async function confirmBookingInternal({ bookingId, userId, amount, provider, transactionId }) {
   const redis = getRedis();
-  const idempotencyKey = `booking:confirm:${bookingId}`;
+  const prefix = process.env.REDIS_KEY_PREFIX || "";
+  const idempotencyKey = `${prefix}booking:confirm:${bookingId}`;
   
   // Idempotency check
   const alreadyProcessed = await redis.get(idempotencyKey);

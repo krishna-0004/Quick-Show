@@ -213,7 +213,9 @@ const BookingPage = () => {
           try {
             await api.post("/payment/confirm", {
               bookingId: bookingLock.bookingId,
+              orderId: response.razorpay_order_id,
               paymentId: response.razorpay_payment_id,
+              signature: response.razorpay_signature,
             });
 
             setPaymentStatus("success");
