@@ -1,6 +1,4 @@
 import { Routes, Route } from "react-router-dom";
-import "slick-carousel/slick/slick.css";
-import "slick-carousel/slick/slick-theme.css";
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
@@ -35,14 +33,7 @@ function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/about" element={<AboutUs />} /> 
           <Route path="/contact" element={<Contact />} /> 
-          <Route
-            path="/book/:movieId"
-            element={
-              <ProtectedRoute>
-                <BookingPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/book/:movieId" element={<BookingPage />} />
           <Route
             path="/my-bookings"
             element={

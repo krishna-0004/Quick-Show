@@ -1,35 +1,143 @@
-/* index.css */
+@import "tailwindcss";
 
-/* Reset default margins/padding */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+@theme {
+  --color-canvas: #0B0B0F;
+  --color-surface: #15151C;
+  --color-surface-elevated: #1D1D27;
+  --color-accent: #E11D48;
+  --color-accent-hover: #BE123C;
+  --color-gold: #F5B83D;
+  --color-muted: #9CA3AF;
+
+  --font-heading: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
-html, body, #root {
-  height: 100%;
-  font-family: Arial, sans-serif;
-  background: radial-gradient(circle at top, #141414, #000000); /* dark cinematic */
-  color: #f5f5f5;
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--color-canvas);
+    color: #F4F4F5;
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.02em;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
 }
 
-a {
-  text-decoration: none;
-  color: inherit;
+/* Custom subtle animations */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-button {
-  cursor: pointer;
-  background: #e50914; /* Netflix red */
-  border: none;
-  color: white;
-  padding: 10px 18px;
-  border-radius: 6px;
-  font-weight: bold;
-  transition: background 0.3s ease;
+.animate-fade-up {
+  animation: fadeSlideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-button:hover {
-  background: #b20710;
+.cinema-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.cinema-scrollbar::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.cinema-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cinema-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.cinema-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Unified Toastify Dark Cinema Styling */
+.Toastify__toast {
+  background: #15151C !important;
+  color: #F4F4F5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55) !important;
+  font-family: var(--font-sans) !important;
+  font-size: 0.875rem !important;
+}
+
+.Toastify__close-button {
+  color: #9CA3AF !important;
+}
+
+.Toastify__progress-bar--success {
+  background: #10B981 !important;
+}
+
+.Toastify__progress-bar--error {
+  background: #E11D48 !important;
+}
+
+.Toastify__progress-bar--warning,
+.Toastify__progress-bar--info {
+  background: #F5B83D !important;
+}
+
+/* Subtle horizontal scrollbar for date strip / seat map */
+.cinema-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.cinema-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 9999px;
+}
+
+.cinema-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+.cinema-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(225, 29, 72, 0.6);
 }
