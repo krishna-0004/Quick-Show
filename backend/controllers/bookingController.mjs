@@ -263,23 +263,106 @@ export const getUserBookings = async (req, res) => {
 
 
 export const cancelBooking = async (req, res) => {
-  try {
-    const booking = await Booking.findById(req.params.id).populate("showId");
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json({ message: "Invalid booking ID" });
+  }
 
+  try {
+    const booking = await Booking.findById(id).populate("scheduleId");
     if (!booking) return res.status(404).json({ message: "Booking not found" });
 
-    const showTime = new Date(booking.showId.startTime);
-    const now = new Date();
-    const diffHours = (showTime - now) / (1000 * 60 * 60);
-
-    if (diffHours < 4) {
-      return res.status(400).json({ message: "Booking cannot be cancelled within 4 hours of showtime." });
+    if (!booking.userId.equals(req.user._id)) {
+      return res.status(403).json({ message: "Forbidden: not your booking" });
     }
 
-    booking.status = "cancelled";
-    await booking.save();
+    if (booking.bookingStatus === "cancelled") {
+      return res.status(400).json({ message: "Booking is already cancelled" });
+    }
 
-    res.json({ message: "Booking cancelled successfully", booking });
+    if (booking.bookingStatus === "locked") {
+      const updatedLocked = await Booking.findOneAndUpdate(
+        { _id: id, userId: req.user._id, bookingStatus: "locked" },
+        { $set: { bookingStatus: "cancelled", paymentStatus: "failed" } },
+        { new: true }
+      );
+      if (!updatedLocked) {
+        return res.status(400).json({ message: "Booking state changed" });
+      }
+      if (booking.scheduleId && booking.seats.length && booking.category) {
+        await unlockSeats(
+          booking.scheduleId._id || booking.scheduleId,
+          booking.seats,
+          booking.category,
+          booking.lockedBy || null
+        );
+      }
+      return res.json({
+        success: true,
+        message: "Booking cancelled successfully",
+        booking: updatedLocked,
+      });
+    }
+
+    if (!booking.scheduleId) {
+      return res.status(400).json({ message: "Associated schedule not found" });
+    }
+
+    const [hh, mm] = booking.scheduleId.startTime.split(":").map(Number);
+    const showTime = new Date(booking.scheduleId.date);
+    showTime.setHours(hh, mm, 0, 0);
+    const diffHours = (showTime - new Date()) / (1000 * 60 * 60);
+
+    if (diffHours < 4) {
+      return res.status(400).json({
+        message: "Booking cannot be cancelled within 4 hours of showtime.",
+      });
+    }
+
+    let cancelledBooking = null;
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        cancelledBooking = await Booking.findOneAndUpdate(
+          { _id: id, userId: req.user._id, bookingStatus: "confirmed" },
+          { $set: { bookingStatus: "cancelled" } },
+          { session, new: true }
+        );
+        if (!cancelledBooking) return;
+
+        await Schedule.findOneAndUpdate(
+          {
+            _id: booking.scheduleId._id,
+            "seatCategories.type": booking.category,
+          },
+          {
+            $set: { "seatCategories.$[cat].seats.$[seat].isBooked": false },
+            $inc: {
+              "seatCategories.$[cat].availableSeats": booking.seats.length,
+            },
+          },
+          {
+            session,
+            arrayFilters: [
+              { "cat.type": booking.category },
+              { "seat.seatNumber": { $in: booking.seats }, "seat.isBooked": true },
+            ],
+          }
+        );
+      });
+    } finally {
+      session.endSession();
+    }
+
+    if (!cancelledBooking) {
+      return res.status(400).json({ message: "Booking is already cancelled" });
+    }
+
+    res.json({
+      success: true,
+      message: "Booking cancelled successfully",
+      booking: cancelledBooking,
+    });
   } catch (err) {
     res.status(500).json({ message: "Error cancelling booking", error: err.message });
   }
