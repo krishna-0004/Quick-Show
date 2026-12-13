@@ -1,3 +1,6 @@
+import path from "path";
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
 import mongoose from "mongoose";
 import Redis from "ioredis";
 import { User } from "../models/user-model.mjs";
@@ -7,27 +10,40 @@ import { Booking } from "../models/Booking.mjs";
 import { Payment } from "../models/Payment.mjs";
 import { Review } from "../models/Review.mjs";
 
-const MONGO_URL =
-  process.env.MONGO_URL || "mongodb://127.0.0.1:27017/quickshow_baseline?replicaSet=rs0";
-const DB_NAME = process.env.DB_NAME || "quickshow_baseline";
-const REDIS_URL = process.env.REDIS_URL || "redis://127.0.0.1:6379";
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "../.env"), quiet: true });
 
-function isLocalUrl(rawUrl) {
-  try {
-    const withoutProto = rawUrl.replace(/^(mongodb(\+srv)?|rediss?):\/\//i, "");
-    const authority = withoutProto.split("/")[0].split("?")[0];
-    const hostList = authority.includes("@") ? authority.split("@").pop() : authority;
-    const hosts = hostList
-      .split(",")
-      .map((entry) => entry.trim().replace(/^\[([^\]]+)\](:\d+)?$/, "$1").split(":")[0].toLowerCase())
-      .filter(Boolean);
-    return (
-      hosts.length > 0 &&
-      hosts.every((h) => h === "127.0.0.1" || h === "localhost" || h === "::1")
+const DB_NAME = process.env.TEST_DB_NAME || "quickshow_test";
+const MONGO_URL = process.env.MONGO_URL;
+const REDIS_URL = process.env.REDIS_URL;
+
+function assertTestDatabaseName(name) {
+  if (!name || !name.endsWith("_test")) {
+    throw new Error(
+      `Refusing to run: target database "${name}" must end with "_test".`
     );
-  } catch {
-    return false;
   }
+}
+
+async function deleteTestKeys(redis) {
+  let cursor = "0";
+  let deleted = 0;
+  do {
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      "test:*",
+      "COUNT",
+      100
+    );
+    cursor = nextCursor;
+    if (keys.length > 0) {
+      await redis.del(...keys);
+      deleted += keys.length;
+    }
+  } while (cursor !== "0");
+  return deleted;
 }
 
 function oid(prefixHex, index) {
@@ -45,14 +61,25 @@ const TIME_SLOTS = [
 ];
 
 async function seed() {
-  if (!isLocalUrl(MONGO_URL) || !isLocalUrl(REDIS_URL)) {
-    throw new Error("Refusing to seed non-local MongoDB or Redis.");
-  }
+  assertTestDatabaseName(DB_NAME);
+  if (!MONGO_URL) throw new Error("MONGO_URL is not configured.");
+  if (!REDIS_URL) throw new Error("REDIS_URL is not configured.");
 
   await mongoose.connect(MONGO_URL, { dbName: DB_NAME });
-  const redis = new Redis(REDIS_URL);
+  const connectedDbName = mongoose.connection.db.databaseName;
+  assertTestDatabaseName(connectedDbName);
+
+  const redis = new Redis(REDIS_URL, {
+    maxRetriesPerRequest: 3,
+    enableReadyCheck: true,
+  });
 
   try {
+    const pong = await redis.ping();
+    if (pong !== "PONG") {
+      throw new Error(`Unexpected Redis PING response: ${pong}`);
+    }
+
     await Promise.all([
       User.deleteMany({}),
       Movie.deleteMany({}),
@@ -60,8 +87,8 @@ async function seed() {
       Booking.deleteMany({}),
       Payment.deleteMany({}),
       Review.deleteMany({}),
-      redis.flushdb(),
     ]);
+    const deletedTestKeys = await deleteTestKeys(redis);
 
     const users = [
       {
@@ -119,8 +146,24 @@ async function seed() {
         startTime: slot[0],
         endTime: slot[1],
         seatCategories: [
-          { type: "prime", price: 350, rows: 4, cols: 16, totalSeats: 64, availableSeats: 64, seats: [] },
-          { type: "classic", price: 200, rows: 10, cols: 10, totalSeats: 100, availableSeats: 100, seats: [] },
+          {
+            type: "prime",
+            price: 350,
+            rows: 4,
+            cols: 16,
+            totalSeats: 64,
+            availableSeats: 64,
+            seats: [],
+          },
+          {
+            type: "classic",
+            price: 200,
+            rows: 10,
+            cols: 10,
+            totalSeats: 100,
+            availableSeats: 100,
+            seats: [],
+          },
         ],
       });
       await schedule.validate();
@@ -172,7 +215,9 @@ async function seed() {
         paymentStatus: isConfirmed ? "success" : isLocked ? "pending" : "failed",
         providerOrderId: `order_seed_${i + 1}`,
         lockedAt: new Date(baseTime + i * 60000),
-        confirmedAt: isConfirmed ? new Date(baseTime + i * 60000 + 30000) : undefined,
+        confirmedAt: isConfirmed
+          ? new Date(baseTime + i * 60000 + 30000)
+          : undefined,
       });
 
       if (isConfirmed) {
@@ -196,7 +241,8 @@ async function seed() {
       JSON.stringify(
         {
           seeded: true,
-          db: DB_NAME,
+          db: connectedDbName,
+          deletedRedisTestKeys: deletedTestKeys,
           users: users.length,
           movies: movies.length,
           schedules: schedules.length,
@@ -218,6 +264,6 @@ async function seed() {
 }
 
 seed().catch((err) => {
-  console.error("Seed failed:", err);
+  console.error("Seed failed:", err.message || err);
   process.exit(1);
 });

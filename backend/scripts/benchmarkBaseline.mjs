@@ -1,31 +1,43 @@
+import path from "path";
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
 import http from "http";
 import os from "os";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
-import { ConnectDB } from "../config/db.mjs";
-import { ConnectRedis, getRedis } from "../config/redis.mjs";
-import { Booking } from "../models/Booking.mjs";
-import { Payment } from "../models/Payment.mjs";
-import { Schedule } from "../models/Schedule.mjs";
-import { Movie } from "../models/Movie.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "../.env"), quiet: true });
 
 const PORT = Number(process.env.BENCH_PORT || 4050);
-const MONGO_URL =
-  process.env.MONGO_URL || "mongodb://127.0.0.1:27017/quickshow_baseline?replicaSet=rs0";
-const DB_NAME = process.env.DB_NAME || "quickshow_baseline";
-const REDIS_URL = process.env.REDIS_URL || "redis://127.0.0.1:6379";
+const DB_NAME = process.env.TEST_DB_NAME || "quickshow_test";
 
-// Configure test-only local secrets and raised rate limits BEFORE importing app.mjs
+function assertTestDatabaseName(name) {
+  if (!name || !name.endsWith("_test")) {
+    throw new Error(
+      `Refusing to benchmark: target database "${name}" must end with "_test".`
+    );
+  }
+}
+
+assertTestDatabaseName(DB_NAME);
+if (!process.env.MONGO_URL) throw new Error("MONGO_URL is not configured.");
+if (!process.env.REDIS_URL) throw new Error("REDIS_URL is not configured.");
+
+// Override DB and rate-limit settings in-process BEFORE importing app.mjs
 process.env.PORT = String(PORT);
 process.env.NODE_ENV = "production";
-process.env.MONGO_URL = MONGO_URL;
 process.env.DB_NAME = DB_NAME;
-process.env.REDIS_URL = REDIS_URL;
-process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "local_baseline_access_secret";
-process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "local_baseline_refresh_secret";
+process.env.JWT_ACCESS_SECRET =
+  process.env.JWT_ACCESS_SECRET || "local_baseline_access_secret";
+process.env.JWT_REFRESH_SECRET =
+  process.env.JWT_REFRESH_SECRET || "local_baseline_refresh_secret";
 process.env.RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || "rzp_test_baseline";
-process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || "rzp_test_secret_baseline";
-process.env.RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || "rzp_webhook_baseline";
+process.env.RAZORPAY_KEY_SECRET =
+  process.env.RAZORPAY_KEY_SECRET || "rzp_test_secret_baseline";
+process.env.RAZORPAY_WEBHOOK_SECRET =
+  process.env.RAZORPAY_WEBHOOK_SECRET || "rzp_webhook_baseline";
 process.env.FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:4173";
 
 process.env.RATE_LIMIT_WINDOW_MS = "60000";
@@ -41,29 +53,15 @@ const SAMPLE_SCHEDULE_ID = "662000000000000000000001";
 const ADMIN_USER_ID = "660000000000000000000001";
 const REGULAR_USER_ID = "660000000000000000000002";
 
-function isLocalUrl(rawUrl) {
-  try {
-    const withoutProto = rawUrl.replace(/^(mongodb(\+srv)?|rediss?):\/\//i, "");
-    const authority = withoutProto.split("/")[0].split("?")[0];
-    const hostList = authority.includes("@") ? authority.split("@").pop() : authority;
-    const hosts = hostList
-      .split(",")
-      .map((entry) => entry.trim().replace(/^\[([^\]]+)\](:\d+)?$/, "$1").split(":")[0].toLowerCase())
-      .filter(Boolean);
-    return (
-      hosts.length > 0 &&
-      hosts.every((h) => h === "127.0.0.1" || h === "localhost" || h === "::1")
-    );
-  } catch {
-    return false;
-  }
-}
-
 function median(values) {
-  const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v)).sort((a, b) => a - b);
+  const nums = values
+    .filter((v) => typeof v === "number" && Number.isFinite(v))
+    .sort((a, b) => a - b);
   if (nums.length === 0) return null;
   const mid = Math.floor(nums.length / 2);
-  return nums.length % 2 === 1 ? nums[mid] : Number(((nums[mid - 1] + nums[mid]) / 2).toFixed(2));
+  return nums.length % 2 === 1
+    ? nums[mid]
+    : Number(((nums[mid - 1] + nums[mid]) / 2).toFixed(2));
 }
 
 function makeToken(userId, email, role) {
@@ -75,13 +73,25 @@ function makeToken(userId, email, role) {
 }
 
 async function runAutocannon(autocannon, opts) {
-  return new Promise((resolve, reject) => {
-    const instance = autocannon(opts, (err, result) => {
+  const responseTimes = [];
+  const result = await new Promise((resolve, reject) => {
+    const instance = autocannon(opts, (err, res) => {
       if (err) return reject(err);
-      resolve(result);
+      resolve(res);
+    });
+    instance.on("response", (_client, _statusCode, _resBytes, responseTime) => {
+      if (typeof responseTime === "number" && Number.isFinite(responseTime)) {
+        responseTimes.push(responseTime);
+      }
     });
     autocannon.track(instance, { renderProgressBar: false });
   });
+  responseTimes.sort((a, b) => a - b);
+  const p95Exact =
+    responseTimes.length > 0
+      ? Number(responseTimes[Math.ceil(0.95 * responseTimes.length) - 1].toFixed(2))
+      : null;
+  return { ...result, exactP95Ms: p95Exact };
 }
 
 function summarizeAutocannon(name, r) {
@@ -95,10 +105,12 @@ function summarizeAutocannon(name, r) {
     rpsAvg: r.requests?.average ?? 0,
     latencyP50Ms: r.latency?.p50 ?? 0,
     latencyP90Ms: r.latency?.p90 ?? null,
-    latencyP95Ms: r.latency?.p95 ?? null,
+    latencyP95Ms: r.exactP95Ms ?? null,
     latencyP97_5Ms: r.latency?.p97_5 ?? null,
     latencyP99Ms: r.latency?.p99 ?? 0,
     status2xx: r["2xx"] || 0,
+    status4xx: r["4xx"] || 0,
+    status5xx: r["5xx"] || 0,
     non2xx,
     errors: r.errors || 0,
     timeouts: r.timeouts || 0,
@@ -106,91 +118,27 @@ function summarizeAutocannon(name, r) {
   };
 }
 
-async function profileMongoQueries() {
-  const queries = [];
-
-  const explainCursor = async (name, cursor) => {
-    const start = performance.now();
-    const exp = await cursor.explain("executionStats");
-    const elapsedMs = Number((performance.now() - start).toFixed(2));
-    const stats = exp.executionStats || {};
-    const stage =
-      exp.queryPlanner?.winningPlan?.inputStage?.stage ||
-      exp.queryPlanner?.winningPlan?.stage ||
-      "UNKNOWN";
-    queries.push({
-      name,
-      stage,
-      executionTimeMs: stats.executionTimeMillis ?? elapsedMs,
-      totalDocsExamined: stats.totalDocsExamined ?? null,
-      totalKeysExamined: stats.totalKeysExamined ?? null,
-      nReturned: stats.nReturned ?? null,
-    });
-  };
-
-  await explainCursor(
-    "cleanupExpiredLocks: Booking.find({ bookingStatus: 'locked', lockedAt: { $lt: cutoff } })",
-    Booking.find({ bookingStatus: "locked", lockedAt: { $lt: new Date() } })
-  );
-
-  await explainCursor(
-    "razorpayWebhook: Booking.find({ providerOrderId })",
-    Booking.find({ providerOrderId: "order_seed_50" })
-  );
-
-  await explainCursor(
-    "getUserBookings: Booking.find({ userId, bookingStatus: 'confirmed' }).sort({ createdAt: -1 }).limit(5)",
-    Booking.find({ userId: REGULAR_USER_ID, bookingStatus: "confirmed" })
-      .sort({ createdAt: -1 })
-      .limit(5)
-  );
-
-  await explainCursor(
-    "createSchedule overlap: Schedule.find({ date })",
-    Schedule.find({ date: new Date(Date.UTC(2027, 5, 1)) })
-  );
-
-  await explainCursor(
-    "admin getBookings: Booking.find().sort({ createdAt: -1 })",
-    Booking.find().sort({ createdAt: -1 })
-  );
-
-  await explainCursor(
-    "admin getPayments: Payment.find().sort({ createdAt: -1 })",
-    Payment.find().sort({ createdAt: -1 })
-  );
-
-  await explainCursor(
-    "getMovies public: Movie.find({ status: 'now_showing' }).sort({ releaseDate: -1 })",
-    Movie.find({ status: "now_showing" }).sort({ releaseDate: -1 })
-  );
-
-  // Measure N+1 getScheduleSummary pattern directly
-  const n1Start = performance.now();
-  const allSchedules = await Schedule.find().populate("movieId", "title").lean();
-  await Promise.all(
-    allSchedules.map((s) =>
-      Booking.find({ scheduleId: s._id, bookingStatus: "confirmed" }).lean()
-    )
-  );
-  const n1ElapsedMs = Number((performance.now() - n1Start).toFixed(2));
-  queries.push({
-    name: `getScheduleSummary N+1 pattern (1 + ${allSchedules.length} queries)`,
-    stage: "N+1_APP_LOOP",
-    executionTimeMs: n1ElapsedMs,
-    totalDocsExamined: null,
-    totalKeysExamined: null,
-    nReturned: allSchedules.length,
-  });
-
-  return queries;
+async function deleteTestKeys(redis) {
+  let cursor = "0";
+  let deleted = 0;
+  do {
+    const [nextCursor, keys] = await redis.scan(
+      cursor,
+      "MATCH",
+      "test:*",
+      "COUNT",
+      100
+    );
+    cursor = nextCursor;
+    if (keys.length > 0) {
+      await redis.del(...keys);
+      deleted += keys.length;
+    }
+  } while (cursor !== "0");
+  return deleted;
 }
 
 async function main() {
-  if (!isLocalUrl(MONGO_URL) || !isLocalUrl(REDIS_URL)) {
-    throw new Error("Refusing to benchmark against non-local MongoDB or Redis.");
-  }
-
   let autocannon;
   try {
     ({ default: autocannon } = await import("autocannon"));
@@ -199,8 +147,22 @@ async function main() {
     process.exit(1);
   }
 
+  const { ConnectDB } = await import("../config/db.mjs");
+  const { ConnectRedis, getRedis } = await import("../config/redis.mjs");
+  const { Booking } = await import("../models/Booking.mjs");
+  const { Payment } = await import("../models/Payment.mjs");
+  const { Schedule } = await import("../models/Schedule.mjs");
+  const { Movie } = await import("../models/Movie.mjs");
+
   await ConnectDB();
+  const connectedDbName = mongoose.connection.db.databaseName;
+  assertTestDatabaseName(connectedDbName);
+
   await ConnectRedis();
+  const redis = getRedis();
+  const pong = await redis.ping();
+  if (pong !== "PONG") throw new Error(`Unexpected Redis PING: ${pong}`);
+
   const { default: app } = await import("../app.mjs");
 
   const server = http.createServer(app);
@@ -212,32 +174,33 @@ async function main() {
   const RUNS_PER_TEST = 3;
 
   try {
-    // Warm up Redis cache once for GET /api/movie so both cold and warm behavior are clear
-    await fetch(`${baseUrl}/api/movie`);
+    // Warm movie endpoint once using isolated query param so shared Redis 'movies:{}' is untouched
+    await fetch(`${baseUrl}/api/movie?_bench=test`);
 
+    // Light free-tier-friendly concurrency & duration
     const benchmarks = [
       {
         name: "GET /api/health",
-        opts: { url: `${baseUrl}/api/health`, connections: 20, duration: 10 },
+        opts: { url: `${baseUrl}/api/health`, connections: 5, duration: 5 },
       },
       {
         name: "GET /api/movie (Redis cached)",
-        opts: { url: `${baseUrl}/api/movie`, connections: 50, duration: 10 },
+        opts: { url: `${baseUrl}/api/movie?_bench=test`, connections: 8, duration: 5 },
       },
       {
         name: "GET /api/show?movieId=... (Uncached + full seats)",
         opts: {
           url: `${baseUrl}/api/show?movieId=${SAMPLE_MOVIE_ID}`,
-          connections: 50,
-          duration: 10,
+          connections: 8,
+          duration: 5,
         },
       },
       {
         name: "GET /api/booking/my (Auth)",
         opts: {
           url: `${baseUrl}/api/booking/my`,
-          connections: 25,
-          duration: 10,
+          connections: 5,
+          duration: 5,
           headers: { Authorization: `Bearer ${userToken}` },
         },
       },
@@ -245,8 +208,8 @@ async function main() {
         name: "GET /api/admin/bookings (Admin unbounded)",
         opts: {
           url: `${baseUrl}/api/admin/bookings`,
-          connections: 20,
-          duration: 10,
+          connections: 5,
+          duration: 5,
           headers: { Authorization: `Bearer ${adminToken}` },
         },
       },
@@ -254,8 +217,8 @@ async function main() {
         name: "GET /api/show/admin/summary (Route shadowing check)",
         opts: {
           url: `${baseUrl}/api/show/admin/summary`,
-          connections: 10,
-          duration: 5,
+          connections: 5,
+          duration: 3,
           headers: { Authorization: `Bearer ${adminToken}` },
         },
       },
@@ -264,8 +227,8 @@ async function main() {
         opts: {
           url: `${baseUrl}/api/booking/lock`,
           method: "POST",
-          connections: 20,
-          duration: 5,
+          connections: 5,
+          duration: 3,
           headers: {
             Authorization: `Bearer ${userToken}`,
             "Content-Type": "application/json",
@@ -283,11 +246,20 @@ async function main() {
     for (const b of benchmarks) {
       const runs = [];
       for (let run = 1; run <= RUNS_PER_TEST; run++) {
+        if (b.name.startsWith("POST /api/booking/lock")) {
+          await redis.del(`lock:schedule:${SAMPLE_SCHEDULE_ID}`);
+          await Booking.deleteMany({
+            scheduleId: SAMPLE_SCHEDULE_ID,
+            seats: ["D15", "D16"],
+          });
+        }
         const res = await runAutocannon(autocannon, b.opts);
         runs.push(summarizeAutocannon(b.name, res));
       }
       apiResults.push({
         endpoint: b.name,
+        connections: b.opts.connections,
+        durationSec: b.opts.duration,
         runs,
         median: {
           rpsAvg: median(runs.map((x) => x.rpsAvg)),
@@ -300,10 +272,91 @@ async function main() {
       });
     }
 
-    const mongoQueries = await profileMongoQueries();
+    // Slow MongoDB query analysis (explain executionStats + N+1)
+    const mongoQueries = [];
+    const explainCursor = async (name, cursor) => {
+      const start = performance.now();
+      const exp = await cursor.explain("executionStats");
+      const elapsedMs = Number((performance.now() - start).toFixed(2));
+      const stats = exp.executionStats || {};
+      const stage =
+        exp.queryPlanner?.winningPlan?.inputStage?.stage ||
+        exp.queryPlanner?.winningPlan?.stage ||
+        "UNKNOWN";
+      mongoQueries.push({
+        name,
+        stage,
+        executionTimeMs: stats.executionTimeMillis ?? elapsedMs,
+        roundtripMs: elapsedMs,
+        totalDocsExamined: stats.totalDocsExamined ?? null,
+        totalKeysExamined: stats.totalKeysExamined ?? null,
+        nReturned: stats.nReturned ?? null,
+      });
+    };
+
+    await explainCursor(
+      "cleanupExpiredLocks: Booking.find({ bookingStatus: 'locked', lockedAt: { $lt: cutoff } })",
+      Booking.find({ bookingStatus: "locked", lockedAt: { $lt: new Date() } })
+    );
+    await explainCursor(
+      "razorpayWebhook: Booking.find({ providerOrderId })",
+      Booking.find({ providerOrderId: "order_seed_50" })
+    );
+    await explainCursor(
+      "getUserBookings: Booking.find({ userId, bookingStatus: 'confirmed' }).sort({ createdAt: -1 }).limit(5)",
+      Booking.find({ userId: REGULAR_USER_ID, bookingStatus: "confirmed" })
+        .sort({ createdAt: -1 })
+        .limit(5)
+    );
+    await explainCursor(
+      "createSchedule overlap: Schedule.find({ date })",
+      Schedule.find({ date: new Date(Date.UTC(2027, 5, 1)) })
+    );
+    await explainCursor(
+      "admin getBookings: Booking.find().sort({ createdAt: -1 })",
+      Booking.find().sort({ createdAt: -1 })
+    );
+    await explainCursor(
+      "admin getPayments: Payment.find().sort({ createdAt: -1 })",
+      Payment.find().sort({ createdAt: -1 })
+    );
+    await explainCursor(
+      "getMovies public: Movie.find({ status: 'now_showing' }).sort({ releaseDate: -1 })",
+      Movie.find({ status: "now_showing" }).sort({ releaseDate: -1 })
+    );
+
+    const n1Start = performance.now();
+    const allSchedules = await Schedule.find().populate("movieId", "title").lean();
+    await Promise.all(
+      allSchedules.map((s) =>
+        Booking.find({ scheduleId: s._id, bookingStatus: "confirmed" }).lean()
+      )
+    );
+    const n1ElapsedMs = Number((performance.now() - n1Start).toFixed(2));
+    mongoQueries.push({
+      name: `getScheduleSummary N+1 pattern (1 + ${allSchedules.length} queries)`,
+      stage: "N+1_APP_LOOP",
+      executionTimeMs: n1ElapsedMs,
+      roundtripMs: n1ElapsedMs,
+      totalDocsExamined: null,
+      totalKeysExamined: null,
+      nReturned: allSchedules.length,
+    });
+
+    // Clean only test:* keys and the exact isolated keys created by this benchmark
+    await deleteTestKeys(redis);
+    await redis.del(
+      'movies:{"_bench":"test"}',
+      `lock:schedule:${SAMPLE_SCHEDULE_ID}`
+    );
+    await Booking.deleteMany({
+      scheduleId: SAMPLE_SCHEDULE_ID,
+      seats: ["D15", "D16"],
+    });
 
     const output = {
       timestamp: new Date().toISOString(),
+      dbName: connectedDbName,
       hardware: {
         cpuModel: os.cpus()[0]?.model?.trim(),
         logicalCores: os.cpus().length,
@@ -313,6 +366,8 @@ async function main() {
       },
       testSettings: {
         baseUrl,
+        cloudTargets: "MongoDB Atlas + Redis Cloud (results include cloud network latency)",
+        runsPerEndpoint: RUNS_PER_TEST,
         rateLimitBypassedForLoadTest: true,
         rateLimitMax: 1000000,
         seedCounts: {
@@ -330,13 +385,12 @@ async function main() {
     console.log(JSON.stringify(output, null, 2));
   } finally {
     await new Promise((resolve) => server.close(resolve));
-    const redis = getRedis();
-    if (redis) await redis.quit();
+    await redis.quit();
     await mongoose.disconnect();
   }
 }
 
 main().catch((err) => {
-  console.error("Benchmark failed:", err);
+  console.error("Benchmark failed:", err.message || err);
   process.exit(1);
 });
