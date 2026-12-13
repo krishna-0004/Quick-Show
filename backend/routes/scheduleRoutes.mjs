@@ -26,6 +26,8 @@ const scheduleIdParamSchema = z.object({ scheduleId: objectIdSchema });
 const scheduleQuerySchema = z.object({
   movieId: objectIdSchema.optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
 const seatCategorySchema = z.object({

@@ -38,5 +38,9 @@ const bookingSchema = new mongoose.Schema(
 // Indexes
 bookingSchema.index({ scheduleId: 1, bookingStatus: 1 });
 bookingSchema.index({ userId: 1, scheduleId: 1 });
+bookingSchema.index({ bookingStatus: 1, lockedAt: 1 });
+bookingSchema.index({ providerOrderId: 1 }, { sparse: true });
+bookingSchema.index({ userId: 1, bookingStatus: 1, createdAt: -1 });
+bookingSchema.index({ createdAt: -1 });
 
 export const Booking = mongoose.model("Booking", bookingSchema);

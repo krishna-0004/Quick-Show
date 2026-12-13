@@ -17,5 +17,6 @@ const paymentSchema = new mongoose.Schema(
 paymentSchema.index({ bookingId: 1 }, { unique: true });
 paymentSchema.index({ transactionId: 1 }, { unique: true });
 paymentSchema.index({ userId: 1 });
+paymentSchema.index({ createdAt: -1 });
 
 export const Payment = mongoose.model("Payment", paymentSchema);

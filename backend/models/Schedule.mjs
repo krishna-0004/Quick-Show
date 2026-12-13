@@ -55,5 +55,6 @@ scheduleSchema.pre("validate", function (next) {
 
 // Indexes
 scheduleSchema.index({ movieId: 1, date: 1, startTime: 1 });
+scheduleSchema.index({ date: 1, startTime: 1 });
 
 export const Schedule = mongoose.model("Schedule", scheduleSchema);

@@ -2,51 +2,45 @@
 
 import { User } from "../models/user-model.mjs";
 import { verifyAccess } from "../utils/jwt.mjs";
+import { getCachedJson, setCachedJson, deleteCacheKey } from "../utils/cache.mjs";
 
-/**
- * requireAuth
- * - Protects routes by requiring a valid access token
- * - Steps:
- *   1. Extract token from `Authorization` header (Bearer token)
- *   2. Verify the token using `verifyAccess`
- *   3. Fetch the user from DB
- *   4. Check tokenVersion (tv) for revocation
- *   5. Attach user to `req.user` for downstream handlers
- */
+const AUTH_USER_TTL_SEC = 60;
+
+export async function invalidateAuthUserCache(userId) {
+  if (userId) {
+    await deleteCacheKey(`auth:user:${userId.toString()}`);
+  }
+}
+
 export const requireAuth = async (req, res, next) => {
   try {
-    // 1. Extract token from header
     const header = req.headers.authorization || "";
     const token = header.startsWith("Bearer ") ? header.slice(7) : null;
     if (!token) return res.status(401).json({ message: "Not authenticated" });
 
-    // 2. Verify JWT access token
     const decoded = verifyAccess(token);
 
-    // 3. Find user in DB (exclude googleId for security/privacy)
-    const user = await User.findById(decoded.id).select("-googleId");
-    if (!user) return res.status(401).json({ message: "User not found" });
+    const cacheKey = `auth:user:${decoded.id}`;
+    let user = await getCachedJson(cacheKey);
+    if (!user) {
+      user = await User.findById(decoded.id)
+        .select("_id name email picture role tokenVersion")
+        .lean();
+      if (!user) return res.status(401).json({ message: "User not found" });
+      await setCachedJson(cacheKey, user, AUTH_USER_TTL_SEC);
+    }
 
-    // 4. Check tokenVersion to detect revoked tokens
     if (decoded.tv !== user.tokenVersion) {
       return res.status(401).json({ message: "Token revoked" });
     }
 
-    // 5. Attach user object to request for downstream access
     req.user = user;
     next();
-  } catch (err) {
-    // Token invalid or expired
+  } catch {
     return res.status(401).json({ message: "Invalid or expired token" });
   }
 };
 
-/**
- * requireRole
- * - Protects routes by role
- * - Usage: requireRole("admin")
- * - Checks `req.user.role` matches the required role
- */
 export const requireRole = (role) => (req, res, next) => {
   if (!req.user || req.user.role !== role) {
     return res.status(403).json({ message: "Forbidden" });

@@ -4,13 +4,17 @@ import { Booking } from "../models/Booking.mjs";
 import { Payment } from "../models/Payment.mjs";
 import { User } from "../models/user-model.mjs";
 import mongoose from "mongoose";
+import { bumpCacheVersion, deleteCacheKey } from "../utils/cache.mjs";
 
-/* -------------------------------------------------------------------------- */
-/* 📊 1. Dashboard Summary */
-/* -------------------------------------------------------------------------- */
-export const getDashboardSummary = async (req, res) => {
+function parsePagination(query, defaultLimit = 20) {
+  const page = Math.max(1, Number(query?.page || 1));
+  const limit = Math.min(100, Math.max(1, Number(query?.limit || defaultLimit)));
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+export const getDashboardSummary = async (req, res, next) => {
   try {
-    const [movieCount, showCount, userCount, bookingAgg, paymentAgg] =
+    const [movieCount, showCount, userCount, bookingAgg, paymentAgg, dailyRevenue] =
       await Promise.all([
         Movie.countDocuments(),
         Schedule.countDocuments(),
@@ -29,6 +33,18 @@ export const getDashboardSummary = async (req, res) => {
           { $match: { status: "success" } },
           { $group: { _id: null, totalRevenue: { $sum: "$amount" } } },
         ]),
+        Payment.aggregate([
+          { $match: { status: "success" } },
+          {
+            $group: {
+              _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+              revenue: { $sum: "$amount" },
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { _id: 1 } },
+          { $limit: 14 },
+        ]),
       ]);
 
     res.status(200).json({
@@ -40,98 +56,84 @@ export const getDashboardSummary = async (req, res) => {
         totalBookings: bookingAgg[0]?.totalBookings || 0,
         totalSeatsBooked: bookingAgg[0]?.totalSeats || 0,
         totalRevenue: paymentAgg[0]?.totalRevenue || 0,
+        dailyRevenue: dailyRevenue.map((d) => ({
+          date: d._id,
+          revenue: d.revenue,
+          bookings: d.count,
+        })),
       },
     });
   } catch (error) {
-    console.error("Dashboard summary error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to fetch summary" });
+    next(error);
   }
 };
 
-export const getSchedules = async (req, res) => {
+export const getSchedules = async (req, res, next) => {
   try {
-    const schedules = await Schedule.aggregate([
-      {
-        $lookup: {
-          from: "movies",
-          localField: "movieId",
-          foreignField: "_id",
-          as: "movie",
-        },
-      },
-      { $unwind: "$movie" },
-      {
-        $lookup: {
-          from: "bookings",
-          localField: "_id",
-          foreignField: "scheduleId",
-          as: "bookings",
-        },
-      },
-      {
-        $addFields: {
-          totalSeats: { $sum: "$seatCategories.totalSeats" },
-          bookedSeats: {
-            // ✅ Sum number of seats in confirmed bookings
-            $sum: {
-              $map: {
-                input: {
-                  $filter: {
-                    input: "$bookings",
-                    as: "b",
-                    cond: { $eq: ["$$b.bookingStatus", "confirmed"] },
-                  },
-                },
-                as: "b",
-                in: { $size: "$$b.seats" },
-              },
-            },
-          },
-          totalRevenue: {
-            // ✅ Sum payments for successful transactions
-            $sum: {
-              $map: {
-                input: {
-                  $filter: {
-                    input: "$bookings",
-                    as: "b",
-                    cond: { $eq: ["$$b.paymentStatus", "success"] },
-                  },
-                },
-                as: "p",
-                in: "$$p.amountPaid",
-              },
-            },
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [schedules, total] = await Promise.all([
+      Schedule.aggregate([
+        { $sort: { date: -1, startTime: 1 } },
+        { $skip: skip },
+        { $limit: limit },
+        {
+          $lookup: {
+            from: "movies",
+            localField: "movieId",
+            foreignField: "_id",
+            as: "movie",
           },
         },
-      },
-      {
-        $project: {
-          _id: 1,
-          movieTitle: "$movie.title",
-          date: 1,
-          startTime: 1,
-          endTime: 1,
-          totalSeats: 1,
-          bookedSeats: 1,
-          totalRevenue: 1,
+        { $unwind: { path: "$movie", preserveNullAndEmptyArrays: true } },
+        {
+          $lookup: {
+            from: "bookings",
+            let: { sid: "$_id" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: ["$scheduleId", "$$sid"] },
+                  bookingStatus: "confirmed",
+                },
+              },
+              {
+                $project: {
+                  seatCount: { $size: "$seats" },
+                  amountPaid: { $ifNull: ["$amountPaid", 0] },
+                },
+              },
+            ],
+            as: "confirmedBookings",
+          },
         },
-      },
-      { $sort: { date: -1 } },
+        {
+          $project: {
+            _id: 1,
+            movieTitle: { $ifNull: ["$movie.title", "Deleted Movie"] },
+            date: 1,
+            startTime: 1,
+            endTime: 1,
+            totalSeats: { $sum: "$seatCategories.totalSeats" },
+            bookedSeats: { $sum: "$confirmedBookings.seatCount" },
+            totalRevenue: { $sum: "$confirmedBookings.amountPaid" },
+          },
+        },
+      ]),
+      Schedule.countDocuments(),
     ]);
 
-    res.json({ success: true, schedules });
+    res.json({
+      success: true,
+      schedules,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
   } catch (error) {
-    console.error("Schedule summary error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to fetch schedules" });
+    next(error);
   }
 };
 
-export const getSeatMapDetails = async (req, res) => {
+export const getSeatMapDetails = async (req, res, next) => {
   try {
     const { scheduleId } = req.params;
 
@@ -145,7 +147,6 @@ export const getSeatMapDetails = async (req, res) => {
         .json({ success: false, message: "Schedule not found" });
     }
 
-    // ✅ Get confirmed bookings with user details
     const bookings = await Booking.find({
       scheduleId: new mongoose.Types.ObjectId(scheduleId),
       bookingStatus: "confirmed",
@@ -153,19 +154,17 @@ export const getSeatMapDetails = async (req, res) => {
       .populate("userId", "name email")
       .lean();
 
-    // ✅ Get all payments related to these bookings
     const bookingIds = bookings.map((b) => b._id);
-    const payments = await Payment.find({
-      bookingId: { $in: bookingIds },
-    })
-      .select("bookingId transactionId amount status")
-      .lean();
+    const payments = bookingIds.length
+      ? await Payment.find({ bookingId: { $in: bookingIds } })
+          .select("bookingId transactionId amount status")
+          .lean()
+      : [];
 
     const paymentMap = new Map(
       payments.map((p) => [p.bookingId.toString(), p])
     );
 
-    // ✅ Combine booking + payment info for seats
     const seatDetails = bookings.flatMap((b) => {
       const pay = paymentMap.get(b._id.toString());
       return b.seats.map((seat) => ({
@@ -189,24 +188,28 @@ export const getSeatMapDetails = async (req, res) => {
       bookedSeats: seatDetails,
     });
   } catch (error) {
-    console.error("Seat map fetch error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to fetch seat map" });
+    next(error);
   }
 };
-/* -------------------------------------------------------------------------- */
-/* 🧾 4. All Bookings (for Admin Table) */
-/* -------------------------------------------------------------------------- */
-export const getBookings = async (req, res) => {
+
+export const getBookings = async (req, res, next) => {
   try {
-    const bookings = await Booking.find()
-      .populate("userId", "name email")
-      .populate({
-        path: "scheduleId",
-        populate: { path: "movieId", select: "title" },
-      })
-      .sort({ createdAt: -1 });
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [bookings, total] = await Promise.all([
+      Booking.find()
+        .populate("userId", "name email")
+        .populate({
+          path: "scheduleId",
+          select: "date startTime endTime movieId",
+          populate: { path: "movieId", select: "title" },
+        })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Booking.countDocuments(),
+    ]);
 
     const formatted = bookings.map((b) => ({
       bookingId: b._id,
@@ -221,32 +224,41 @@ export const getBookings = async (req, res) => {
       amount: b.amountPaid,
       bookingStatus: b.bookingStatus,
       paymentStatus: b.paymentStatus,
+      refundRequired: Boolean(b.refundRequired),
     }));
 
-    res.json({ success: true, bookings: formatted });
+    res.json({
+      success: true,
+      bookings: formatted,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
   } catch (error) {
-    console.error("Booking fetch error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to fetch bookings" });
+    next(error);
   }
 };
 
-/* -------------------------------------------------------------------------- */
-/* 💳 5. All Payments (for Admin Table) */
-/* -------------------------------------------------------------------------- */
-export const getPayments = async (req, res) => {
+export const getPayments = async (req, res, next) => {
   try {
-    const payments = await Payment.find()
-      .populate("userId", "name email")
-      .populate({
-        path: "bookingId",
-        populate: {
-          path: "scheduleId",
-          populate: { path: "movieId", select: "title" },
-        },
-      })
-      .sort({ createdAt: -1 });
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [payments, total] = await Promise.all([
+      Payment.find()
+        .populate("userId", "name email")
+        .populate({
+          path: "bookingId",
+          select: "scheduleId",
+          populate: {
+            path: "scheduleId",
+            select: "movieId",
+            populate: { path: "movieId", select: "title" },
+          },
+        })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Payment.countDocuments(),
+    ]);
 
     const formatted = payments.map((p) => ({
       transactionId: p.transactionId,
@@ -259,74 +271,87 @@ export const getPayments = async (req, res) => {
       date: p.createdAt,
     }));
 
-    res.json({ success: true, payments: formatted });
+    res.json({
+      success: true,
+      payments: formatted,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
   } catch (error) {
-    console.error("Payment fetch error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to fetch payments" });
+    next(error);
   }
 };
 
-/* -------------------------------------------------------------------------- */
-/* 👤 6. Users Summary */
-/* -------------------------------------------------------------------------- */
-export const getUsers = async (req, res) => {
+export const getUsers = async (req, res, next) => {
   try {
-    const users = await User.aggregate([
-      {
-        $lookup: {
-          from: "bookings",
-          localField: "_id",
-          foreignField: "userId",
-          as: "bookings",
-        },
-      },
-      {
-        $addFields: {
-          totalBookings: { $size: "$bookings" },
-          totalAmountSpent: {
-            $sum: {
-              $map: {
-                input: {
-                  $filter: {
-                    input: "$bookings",
-                    as: "b",
-                    cond: { $eq: ["$$b.bookingStatus", "confirmed"] },
-                  },
+    const { page, limit, skip } = parsePagination(req.query);
+
+    const [users, total] = await Promise.all([
+      User.aggregate([
+        { $sort: { createdAt: -1 } },
+        { $skip: skip },
+        { $limit: limit },
+        {
+          $lookup: {
+            from: "bookings",
+            let: { uid: "$_id" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$userId", "$$uid"] } } },
+              {
+                $project: {
+                  bookingStatus: 1,
+                  amountPaid: { $ifNull: ["$amountPaid", 0] },
                 },
-                as: "b",
-                in: "$$b.amountPaid",
+              },
+            ],
+            as: "bookings",
+          },
+        },
+        {
+          $addFields: {
+            totalBookings: { $size: "$bookings" },
+            totalAmountSpent: {
+              $sum: {
+                $map: {
+                  input: {
+                    $filter: {
+                      input: "$bookings",
+                      as: "b",
+                      cond: { $eq: ["$$b.bookingStatus", "confirmed"] },
+                    },
+                  },
+                  as: "b",
+                  in: "$$b.amountPaid",
+                },
               },
             },
           },
         },
-      },
-      {
-        $project: {
-          _id: 0,
-          userId: "$_id",
-          name: 1,
-          email: 1,
-          role: 1,
-          totalBookings: 1,
-          totalAmountSpent: 1,
+        {
+          $project: {
+            _id: 0,
+            userId: "$_id",
+            name: 1,
+            email: 1,
+            role: 1,
+            totalBookings: 1,
+            totalAmountSpent: 1,
+          },
         },
-      },
-      { $sort: { totalBookings: -1 } },
+      ]),
+      User.countDocuments(),
     ]);
 
-    res.json({ success: true, users });
+    res.json({
+      success: true,
+      users,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+    });
   } catch (error) {
-    console.error("User summary error:", error);
-    res.status(500).json({ success: false, message: "Failed to fetch users" });
+    next(error);
   }
 };
 
-/* -------------------------------------------------------------------------- */
-/* 🎛️ 7. Toggle Movie Booking Status */
-/* -------------------------------------------------------------------------- */
-export const toggleMovieBookingStatus = async (req, res) => {
+export const toggleMovieBookingStatus = async (req, res, next) => {
   try {
     const movie = await Movie.findById(req.params.id);
     if (!movie)
@@ -337,6 +362,9 @@ export const toggleMovieBookingStatus = async (req, res) => {
     movie.bookingStatus = movie.bookingStatus === "open" ? "closed" : "open";
     await movie.save();
 
+    await deleteCacheKey(`movie:${movie._id.toString()}`);
+    await bumpCacheVersion("movies");
+
     res.json({
       success: true,
       message: `Booking ${
@@ -345,9 +373,6 @@ export const toggleMovieBookingStatus = async (req, res) => {
       movie,
     });
   } catch (error) {
-    console.error("Toggle booking status error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Failed to update movie status" });
+    next(error);
   }
 };

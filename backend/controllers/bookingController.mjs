@@ -5,6 +5,8 @@ import { Payment } from "../models/Payment.mjs";
 import { Schedule } from "../models/Schedule.mjs";
 import { getRedis } from "../config/redis.mjs";
 import { unlockSeats } from "../utils/seatLock.mjs";
+import { combineShowDateTime } from "../utils/showTime.mjs";
+import { bumpCacheVersion, deleteCacheKey } from "../utils/cache.mjs";
 
 import crypto from "crypto";
 
@@ -195,7 +197,7 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
       }
     });
 
-    // After transaction: mark idempotent + unlock Redis seats (category-aware & owner-checked)
+    // After transaction: mark idempotent + unlock Redis seats + bust schedule cache
     if (booking) {
       await redis.set(idempotencyKey, "done", "EX", 3600);
       if (!alreadyConfirmed) {
@@ -205,6 +207,10 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
           booking.category,
           booking.lockedBy || null
         );
+        if (!refundRequired) {
+          await deleteCacheKey(`schedule:${booking.scheduleId.toString()}`);
+          await bumpCacheVersion("schedules");
+        }
       }
     }
 
@@ -224,40 +230,66 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
 
 export { confirmBookingInternal };
 
-export const getUserBookings = async (req, res) => {
+export const getUserBookings = async (req, res, next) => {
   try {
-    const bookings = await Booking.find({
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 10)));
+    const skip = (page - 1) * limit;
+
+    const filter = {
       userId: req.user._id,
-      bookingStatus: "confirmed",
-    })
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .populate({
-        path: "scheduleId",
-        populate: { path: "movieId", select: "title poster duration language" },
-      })
-      .lean();
+      bookingStatus: { $in: ["confirmed", "cancelled"] },
+    };
 
-    // 🔹 Merge date + startTime → proper JS Date
+    const [bookings, total] = await Promise.all([
+      Booking.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate({
+          path: "scheduleId",
+          populate: { path: "movieId", select: "title poster duration language" },
+        })
+        .lean(),
+      Booking.countDocuments(filter),
+    ]);
+
+    const bookingIds = bookings.map((b) => b._id);
+    const payments = bookingIds.length
+      ? await Payment.find({ bookingId: { $in: bookingIds } })
+          .select("bookingId transactionId status")
+          .lean()
+      : [];
+    const paymentByBooking = new Map(
+      payments.map((p) => [p.bookingId.toString(), p])
+    );
+
     const formatted = bookings.map((b) => {
-      if (b.scheduleId) {
-        const { date, startTime } = b.scheduleId;
-
-        if (date && startTime) {
-          const [hours, minutes] = startTime.split(":").map(Number);
-          const showDate = new Date(date); // base day
-          showDate.setHours(hours, minutes, 0, 0);
-
-          b.scheduleId.showDateTime = showDate;
-        }
+      if (b.scheduleId?.date && b.scheduleId?.startTime) {
+        b.scheduleId.showDateTime = combineShowDateTime(
+          b.scheduleId.date,
+          b.scheduleId.startTime
+        );
+      }
+      const pay = paymentByBooking.get(b._id.toString());
+      if (pay) {
+        b.transactionId = pay.transactionId;
       }
       return b;
     });
 
-    res.json({ success: true, bookings: formatted });
+    res.json({
+      success: true,
+      bookings: formatted,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ success: false, message: "Failed to fetch bookings" });
+    next(err);
   }
 };
 
@@ -308,9 +340,13 @@ export const cancelBooking = async (req, res) => {
       return res.status(400).json({ message: "Associated schedule not found" });
     }
 
-    const [hh, mm] = booking.scheduleId.startTime.split(":").map(Number);
-    const showTime = new Date(booking.scheduleId.date);
-    showTime.setHours(hh, mm, 0, 0);
+    const showTime = combineShowDateTime(
+      booking.scheduleId.date,
+      booking.scheduleId.startTime
+    );
+    if (!showTime) {
+      return res.status(400).json({ message: "Invalid schedule showtime" });
+    }
     const diffHours = (showTime - new Date()) / (1000 * 60 * 60);
 
     if (diffHours < 4) {
@@ -357,6 +393,9 @@ export const cancelBooking = async (req, res) => {
     if (!cancelledBooking) {
       return res.status(400).json({ message: "Booking is already cancelled" });
     }
+
+    await deleteCacheKey(`schedule:${booking.scheduleId._id.toString()}`);
+    await bumpCacheVersion("schedules");
 
     res.json({
       success: true,

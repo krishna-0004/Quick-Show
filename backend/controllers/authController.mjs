@@ -14,6 +14,7 @@ import {
   deleteRefreshRecord,
   deleteAllRefreshRecords,
 } from "../utils/redis-session.mjs";
+import { invalidateAuthUserCache } from "../middlewares/auth.mjs";
 
 const REFRESH_TTL_SEC = Math.floor(
   (process.env.REFRESH_TOKEN_TTL_DAYS
@@ -45,6 +46,7 @@ export const oauthSuccess = async (req, res) => {
     user.role = "user";
   }
   await user.save();
+  await invalidateAuthUserCache(user._id);
 
   const jti = randomUUID();
   const refreshToken = signRefreshToken(user, jti);
@@ -149,6 +151,7 @@ export const logout = async (req, res) => {
 export const logoutAll = async (req, res) => {
   await deleteAllRefreshRecords(req.user._id.toString());
   await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
+  await invalidateAuthUserCache(req.user._id);
   const cookieOpts = getRefreshCookieOptions();
   res.clearCookie("refreshToken", { ...cookieOpts, maxAge: 0 });
   return res.json({ ok: true });

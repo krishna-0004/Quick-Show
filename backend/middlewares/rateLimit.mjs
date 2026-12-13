@@ -54,7 +54,7 @@ export function createLimiter(opts = {}) {
     store: redis
       ? new RedisStore({
           sendCommand: (...args) => redis.call(...args), // use Redis client for storage
-          prefix: opts.prefix || DEFAULTS.prefix,       // key prefix
+          prefix: `${process.env.REDIS_KEY_PREFIX || ""}${opts.prefix || DEFAULTS.prefix}`,
         })
       : undefined, // fallback → in-memory store if Redis unavailable
     message: { message: "Too many requests, please try again later." }, // error message
