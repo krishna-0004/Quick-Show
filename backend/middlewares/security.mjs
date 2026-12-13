@@ -49,7 +49,7 @@ export const applySecurity = (app) => {
       ], // only allow your frontend
       credentials: true, // allow cookies/credentials
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     })
   );
 

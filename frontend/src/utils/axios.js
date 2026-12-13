@@ -1,33 +1,53 @@
 import axios from "axios";
 
+const apiBaseUrl =
+  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) || "";
+
 const api = axios.create({
-  baseURL: `${import.meta.env.VITE_API_URL}/api`,
+  baseURL: `${apiBaseUrl}/api`,
   withCredentials: true,
+  headers: {
+    "X-Requested-With": "QuickShow",
+  },
 });
 
-let store = {
-  accessToken: null,
+// Keep access token strictly in memory only (no browser storage or URL exposure)
+let inMemoryAccessToken = null;
 
+const store = {
   setAccessToken: (token) => {
-    store.accessToken = token;
-    localStorage.setItem("accessToken", token); // ✅ persist across refresh
+    inMemoryAccessToken = token || null;
   },
 
-  getAccessToken: () => {
-    if (!store.accessToken) {
-      store.accessToken = localStorage.getItem("accessToken");
-    }
-    return store.accessToken;
-  },
+  getAccessToken: () => inMemoryAccessToken,
 
   clear: () => {
-    store.accessToken = null;
-    localStorage.removeItem("accessToken");
+    inMemoryAccessToken = null;
   },
 };
 
-// refresh lock
-let refreshing = null;
+// Single-flight refresh promise shared by AuthContext and 401 interceptor
+let refreshPromise = null;
+
+export function refreshAccessToken() {
+  if (!refreshPromise) {
+    refreshPromise = api
+      .post("/auth/refresh")
+      .then((res) => {
+        const newAT = res.data?.accessToken || null;
+        store.setAccessToken(newAT);
+        return newAT;
+      })
+      .catch((err) => {
+        store.clear();
+        throw err;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
 
 api.interceptors.request.use((config) => {
   const token = store.getAccessToken();
@@ -41,29 +61,22 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const originalRequest = error.config;
+    const isAuthRefreshOrLogout =
+      originalRequest?.url?.includes("/auth/refresh") ||
+      originalRequest?.url?.includes("/auth/logout");
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !isAuthRefreshOrLogout
+    ) {
       originalRequest._retry = true;
-
-      if (!refreshing) {
-        refreshing = api
-          .post("/auth/refresh")
-          .then((res) => {
-            const newAT = res.data.accessToken;
-            store.setAccessToken(newAT);
-            refreshing = null;
-            return newAT;
-          })
-          .catch((err) => {
-            store.clear();
-            refreshing = null;
-            throw err;
-          });
+      const newAT = await refreshAccessToken();
+      if (newAT) {
+        originalRequest.headers.Authorization = `Bearer ${newAT}`;
+        return api(originalRequest);
       }
-
-      const newAT = await refreshing;
-      originalRequest.headers.Authorization = `Bearer ${newAT}`;
-      return api(originalRequest);
     }
 
     return Promise.reject(error);

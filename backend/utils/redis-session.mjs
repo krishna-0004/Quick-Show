@@ -4,11 +4,15 @@
 import { ConnectRedis } from "../config/redis.mjs";
 
 
+function getPrefix() {
+  return process.env.REDIS_KEY_PREFIX || "";
+}
+
 // Key for storing a single refresh token (per device)
-const rtKey = (userId, jti) => `rt:${userId}:${jti}`;
+const rtKey = (userId, jti) => `${getPrefix()}rt:${userId}:${jti}`;
 
 // Optional set of all JTIs for a user (used for logoutAll / revoking all refresh tokens)
-const rtSetKey = (userId) => `rtidx:${userId}`;
+const rtSetKey = (userId) => `${getPrefix()}rtidx:${userId}`;
 
 // Connect to Redis
 const redis = ConnectRedis();

@@ -55,10 +55,16 @@ export const verifyRefresh = (token) => {
 // - sameSite: strict CSRF protection
 // - maxAge: matches refresh token TTL
 // - path: "/" makes cookie accessible site-wide
-export const refreshCookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production", // ✅ required for HTTPS
-  sameSite: "None", // ✅ cross-origin cookies must use 'None'
-  maxAge: REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
-  path: "/",
-};
+export function getRefreshCookieOptions() {
+  const isProd = process.env.NODE_ENV === "production";
+  const sameSite = process.env.COOKIE_SAME_SITE || (isProd ? "none" : "lax");
+  return {
+    httpOnly: true,
+    secure: sameSite.toLowerCase() === "none" ? true : isProd,
+    sameSite,
+    maxAge: REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
+    path: "/",
+  };
+}
+
+export const refreshCookieOptions = getRefreshCookieOptions();

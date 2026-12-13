@@ -6,7 +6,7 @@ import {
   signAccessToken,
   signRefreshToken,
   verifyRefresh,
-  refreshCookieOptions,
+  getRefreshCookieOptions,
 } from "../utils/jwt.mjs";
 import {
   saveRefreshRecord,
@@ -15,14 +15,20 @@ import {
   deleteAllRefreshRecords,
 } from "../utils/redis-session.mjs";
 
-// =======================
-// Refresh Token TTL (in seconds)
-// =======================
 const REFRESH_TTL_SEC = Math.floor(
   (process.env.REFRESH_TOKEN_TTL_DAYS
     ? Number(process.env.REFRESH_TOKEN_TTL_DAYS)
     : 7) * 24 * 60 * 60
 );
+
+function getAdminEmailSet() {
+  return new Set(
+    (process.env.ADMIN_EMAILS || "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
 
 // =======================
 // OAuth Success Callback
@@ -31,11 +37,16 @@ export const oauthSuccess = async (req, res) => {
   const user = await User.findById(req.user._id);
   if (!user) return res.status(401).json({ message: "User not found" });
 
-  user.role = user.email === "krishnakadukar004@gmail.com" ? "admin" : "user";
+  const adminEmails = getAdminEmailSet();
+  const normalizedEmail = (user.email || "").trim().toLowerCase();
+  if (adminEmails.has(normalizedEmail)) {
+    user.role = "admin";
+  } else if (!user.role) {
+    user.role = "user";
+  }
   await user.save();
 
   const jti = randomUUID();
-  const accessToken = signAccessToken(user);
   const refreshToken = signRefreshToken(user, jti);
 
   await saveRefreshRecord(user._id.toString(), jti, REFRESH_TTL_SEC, {
@@ -44,13 +55,11 @@ export const oauthSuccess = async (req, res) => {
     createdAt: Date.now(),
   });
 
-  // Keep refresh cookie (works where allowed)
-  res.cookie("refreshToken", refreshToken, refreshCookieOptions);
+  res.cookie("refreshToken", refreshToken, getRefreshCookieOptions());
 
-  // ✅ SEND ACCESS TOKEN VIA REDIRECT
-  return res.redirect(
-    `${process.env.FRONTEND_URL}/#accessToken=${accessToken}`
-  );
+  // Redirect cleanly without exposing access tokens in URL
+  const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/+$/, "");
+  return res.redirect(`${frontendUrl}/`);
 };
 
 
@@ -86,10 +95,11 @@ export const refresh = async (req, res) => {
     }
 
     const active = await isRefreshActive(user._id.toString(), decoded.jti);
+    const cookieOpts = getRefreshCookieOptions();
     if (!active) {
       await deleteAllRefreshRecords(user._id.toString());
       await User.findByIdAndUpdate(user._id, { $inc: { tokenVersion: 1 } });
-      res.clearCookie("refreshToken", { ...refreshCookieOptions, maxAge: 0 });
+      res.clearCookie("refreshToken", { ...cookieOpts, maxAge: 0 });
       return res
         .status(401)
         .json({ message: "Suspicious activity detected. Please sign in again." });
@@ -98,7 +108,7 @@ export const refresh = async (req, res) => {
     await deleteRefreshRecord(user._id.toString(), decoded.jti);
 
     const newJti = randomUUID();
-    const accessToken = signAccessToken(user); // ✅ role inside
+    const accessToken = signAccessToken(user);
     const newRefresh = signRefreshToken(user, newJti);
 
     await saveRefreshRecord(user._id.toString(), newJti, REFRESH_TTL_SEC, {
@@ -108,7 +118,7 @@ export const refresh = async (req, res) => {
       createdAt: Date.now(),
     });
 
-    res.cookie("refreshToken", newRefresh, refreshCookieOptions);
+    res.cookie("refreshToken", newRefresh, cookieOpts);
     return res.json({ accessToken });
   } catch (e) {
     return res.status(401).json({ message: "Invalid Refresh Token" });
@@ -128,7 +138,8 @@ export const logout = async (req, res) => {
       // Ignore
     }
   }
-  res.clearCookie("refreshToken", { ...refreshCookieOptions, maxAge: 0 });
+  const cookieOpts = getRefreshCookieOptions();
+  res.clearCookie("refreshToken", { ...cookieOpts, maxAge: 0 });
   return res.json({ ok: true });
 };
 
@@ -138,6 +149,7 @@ export const logout = async (req, res) => {
 export const logoutAll = async (req, res) => {
   await deleteAllRefreshRecords(req.user._id.toString());
   await User.findByIdAndUpdate(req.user._id, { $inc: { tokenVersion: 1 } });
-  res.clearCookie("refreshToken", { ...refreshCookieOptions, maxAge: 0 });
+  const cookieOpts = getRefreshCookieOptions();
+  res.clearCookie("refreshToken", { ...cookieOpts, maxAge: 0 });
   return res.json({ ok: true });
 };

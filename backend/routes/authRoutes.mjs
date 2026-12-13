@@ -15,6 +15,50 @@ import {
 
 const router = express.Router();
 
+function getAllowedCsrfOrigins() {
+  const list = [
+    process.env.FRONTEND_URL,
+    process.env.BACKEND_URL,
+    ...(process.env.ALLOWED_ORIGINS || "").split(","),
+  ]
+    .map((o) => (o || "").trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+
+  if (process.env.NODE_ENV !== "production") {
+    list.push("http://localhost:5173", "http://127.0.0.1:5173", "http://127.0.0.1:4173");
+  }
+  return new Set(list);
+}
+
+function verifyCsrf(req, res, next) {
+  const csrfHeader = req.headers["x-requested-with"];
+  if (!csrfHeader) {
+    return res.status(403).json({ message: "CSRF protection: missing X-Requested-With header" });
+  }
+
+  const allowedOrigins = getAllowedCsrfOrigins();
+  const originHeader = req.headers.origin;
+  const refererHeader = req.headers.referer;
+
+  if (originHeader) {
+    const normalized = originHeader.replace(/\/+$/, "");
+    if (!allowedOrigins.has(normalized)) {
+      return res.status(403).json({ message: "CSRF protection: origin not allowed" });
+    }
+  } else if (refererHeader) {
+    try {
+      const refOrigin = new URL(refererHeader).origin;
+      if (!allowedOrigins.has(refOrigin)) {
+        return res.status(403).json({ message: "CSRF protection: referer not allowed" });
+      }
+    } catch {
+      return res.status(403).json({ message: "CSRF protection: invalid referer" });
+    }
+  }
+
+  next();
+}
+
 // =======================
 // Middlewares
 // =======================
@@ -78,14 +122,14 @@ router.get("/me", requireAuth, me);
 
 /**
  * Refresh token rotation + reuse detection
- * - Rate limited to prevent brute-force
+ * - Rate limited and CSRF-protected
  */
-router.post("/refresh", refreshLimiter, refresh);
+router.post("/refresh", refreshLimiter, verifyCsrf, refresh);
 
 /**
  * Logout current device/session
  */
-router.post("/logout", requireAuth, logout);
+router.post("/logout", verifyCsrf, logout);
 
 /**
  * Logout from all devices/sessions
