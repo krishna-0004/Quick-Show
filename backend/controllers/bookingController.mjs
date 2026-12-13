@@ -8,30 +8,69 @@ import { unlockSeats } from "../utils/seatLock.mjs";
 
 import crypto from "crypto";
 
+const RELEASE_MUTEX_LUA = `
+  if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+  end
+  return 0
+`;
+
+async function acquireConfirmMutex(redis, lockKey, lockToken) {
+  const maxAttempts = 40;
+  for (let i = 0; i < maxAttempts; i++) {
+    const acquired = await redis.set(lockKey, lockToken, "PX", 15000, "NX");
+    if (acquired === "OK") return true;
+    await new Promise((resolve) => setTimeout(resolve, 75));
+  }
+  return false;
+}
+
 /**
  * Confirm booking internally (used by webhook or manual confirm)
- * - Idempotent via Redis key
+ * - Idempotent via distributed Redis mutex + DB state check
  * - Updates Booking, Schedule seats, Payment
  */
 async function confirmBookingInternal({ bookingId, userId, amount, provider, transactionId }) {
   const redis = getRedis();
   const prefix = process.env.REDIS_KEY_PREFIX || "";
   const idempotencyKey = `${prefix}booking:confirm:${bookingId}`;
-  
-  // Idempotency check
+  const mutexKey = `${prefix}booking:confirm:lock:${bookingId}`;
+  const lockToken = crypto.randomUUID();
+
+  // Fast-path idempotency check
   const alreadyProcessed = await redis.get(idempotencyKey);
-  if (alreadyProcessed) return;
+  if (alreadyProcessed) {
+    const existing = await Booking.findOne({ _id: bookingId, userId });
+    return { alreadyConfirmed: true, booking: existing };
+  }
 
-  let booking; // move to outer scope
+  const acquired = await acquireConfirmMutex(redis, mutexKey, lockToken);
+  if (!acquired) {
+    throw new Error("Confirmation already in progress, please retry");
+  }
 
+  let booking;
+  let alreadyConfirmed = false;
   const session = await mongoose.startSession();
   try {
+    // Re-check idempotency after acquiring mutex (in case a concurrent request just finished)
+    if (await redis.get(idempotencyKey)) {
+      const existing = await Booking.findOne({ _id: bookingId, userId });
+      return { alreadyConfirmed: true, booking: existing };
+    }
+
     await session.withTransaction(async () => {
       booking = await Booking.findOne({ _id: bookingId, userId })
         .session(session)
         .populate("scheduleId");
 
       if (!booking) throw new Error("Booking not found");
+
+      if (booking.bookingStatus === "confirmed" && booking.paymentStatus === "success") {
+        alreadyConfirmed = true;
+        return;
+      }
+
       if (booking.bookingStatus !== "locked") throw new Error("Booking not in locked state");
 
       // Use Math.abs to avoid tiny floating point mismatch
@@ -62,7 +101,9 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
       await booking.save({ session });
 
       // Save payment record only if not already exists
-      const existingPayment = await Payment.findOne({ transactionId }).session(session);
+      const existingPayment = await Payment.findOne({
+        $or: [{ bookingId }, { transactionId }],
+      }).session(session);
       if (!existingPayment) {
         await Payment.create([{
           bookingId,
@@ -78,14 +119,22 @@ async function confirmBookingInternal({ bookingId, userId, amount, provider, tra
     // After transaction: mark idempotent + unlock Redis seats
     if (booking) {
       await redis.set(idempotencyKey, "done", "EX", 3600);
-      await unlockSeats(booking.scheduleId._id, booking.seats);
+      if (!alreadyConfirmed) {
+        await unlockSeats(booking.scheduleId._id, booking.seats);
+      }
     }
 
+    return { alreadyConfirmed, booking };
   } catch (err) {
     console.error("confirmBookingInternal error:", err);
     throw err;
   } finally {
     session.endSession();
+    try {
+      await redis.eval(RELEASE_MUTEX_LUA, 1, mutexKey, lockToken);
+    } catch (releaseErr) {
+      console.error("Failed to release confirm mutex:", releaseErr);
+    }
   }
 }
 

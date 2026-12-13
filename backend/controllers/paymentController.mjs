@@ -82,33 +82,55 @@ export async function createOrder(req, res, next) {
 export async function razorpayWebhook(req, res) {
   try {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!secret) {
+      return res.status(503).json({ message: "Webhook secret is not configured" });
+    }
+
     const signature = req.headers["x-razorpay-signature"];
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : req.rawBody;
+    if (!signature || !rawBody || !Buffer.isBuffer(rawBody)) {
+      return res.status(400).json({ message: "Invalid signature or payload" });
+    }
 
     const expectedSignature = crypto
       .createHmac("sha256", secret)
-      .update(req.body) // req.body is raw buffer
+      .update(rawBody)
       .digest("hex");
 
-    if (signature !== expectedSignature) {
+    if (!timingSafeHexEqual(String(signature), expectedSignature)) {
       return res.status(400).json({ message: "Invalid signature" });
     }
 
-    const event = JSON.parse(req.body.toString());
+    let event;
+    try {
+      event = JSON.parse(rawBody.toString("utf8"));
+    } catch {
+      return res.status(400).json({ message: "Invalid JSON payload" });
+    }
 
     if (event.event === "payment.captured" || event.event === "order.paid") {
-      const paymentEntity = event.payload.payment?.entity || event.payload.order?.entity;
-      const { order_id, id: paymentId, amount } = paymentEntity;
+      const paymentEntity = event.payload?.payment?.entity;
+      const orderEntity = event.payload?.order?.entity;
+      const orderId = paymentEntity?.order_id || orderEntity?.id;
+      const paymentId = paymentEntity?.id || orderEntity?.id;
+      const amountPaise = paymentEntity?.amount ?? orderEntity?.amount_paid;
 
-      const booking = await Booking.findOne({ providerOrderId: order_id });
+      if (!orderId || !paymentId || typeof amountPaise !== "number") {
+        return res.status(400).json({ message: "Incomplete payment webhook payload" });
+      }
+
+      const booking = await Booking.findOne({ providerOrderId: orderId });
       if (!booking) return res.status(404).json({ message: "Booking not found" });
 
-      await confirmBookingInternal({
+      const result = await confirmBookingInternal({
         bookingId: booking._id,
         userId: booking.userId,
-        amount: amount / 100,
+        amount: amountPaise / 100,
         provider: "razorpay",
         transactionId: paymentId,
       });
+
+      return res.json({ status: "ok", duplicate: Boolean(result?.alreadyConfirmed) });
     }
 
     res.json({ status: "ok" });
