@@ -62,10 +62,30 @@ Key goals:
 
 - Node.js >= 18
 - npm 
-- MongoDB Atlas cluster
-- Upstash Redis (or compatible Redis URL)
+- Local native Windows **MongoDB Community Server** configured as replica set `rs0` (required for Mongoose transactions), or MongoDB Atlas in deployment
+- Local **Memurai** (Redis-compatible server for Windows) or Upstash Redis
 - Google OAuth credentials
-- Razorpay or Stripe test keys (optional initially)
+- Razorpay test keys (`rzp_test_*`)
+
+### Native Windows Setup (MongoDB Replica Set `rs0` + Memurai)
+
+1. **Install & configure MongoDB as single-node replica set `rs0`**
+   - Install MongoDB Community Server and `mongosh` on Windows.
+   - In your MongoDB configuration file (`mongod.cfg`, typically `C:\Program Files\MongoDB\Server\<version>\bin\mongod.cfg`), add:
+     ```yaml
+     replication:
+       replSetName: "rs0"
+     ```
+   - Start or restart the MongoDB Windows service (`net stop MongoDB` then `net start MongoDB` in an elevated terminal, or run `mongod --replSet rs0 --dbpath <path>`).
+   - Initialize the replica set once in `mongosh`:
+     ```js
+     rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] })
+     ```
+   - Use `MONGO_URL=mongodb://127.0.0.1:27017/quickshow?replicaSet=rs0` in `backend/.env`.
+
+2. **Install & start Memurai (Redis for Windows)**
+   - Install **Memurai Developer** on Windows and verify the `Memurai` service is running on `127.0.0.1:6379` (test with `memurai-cli ping` -> `PONG`).
+   - Use `REDIS_URL=redis://127.0.0.1:6379` and `REDIS_TLS=false` in `backend/.env`.
 
 ### Installation
 
