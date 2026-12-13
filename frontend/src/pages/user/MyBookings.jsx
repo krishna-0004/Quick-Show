@@ -15,6 +15,7 @@ import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
 import StateMessage from "../../components/ui/StateMessage";
 import { SkeletonBlock } from "../../components/ui/Skeleton";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 // Deterministic decorative QR matrix derived from booking ID for scannable pass visual
 const TicketQrMatrix = ({ code }) => {
@@ -65,6 +66,10 @@ const TicketQrMatrix = ({ code }) => {
 };
 
 const MyBookings = () => {
+  useDocumentTitle(
+    "My Bookings",
+    "View your confirmed cinema tickets, QR entry passes, and booking history."
+  );
   const { user, loading } = useAuth();
   const [bookings, setBookings] = useState([]);
   const [fetching, setFetching] = useState(true);

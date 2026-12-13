@@ -74,7 +74,11 @@ const MovieCard = ({ movie, onWatchTrailer }) => {
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-1">
-          <Link to={`/book/${movie._id}`} className="flex-1 min-w-0">
+          <Link
+            to={`/book/${movie._id}`}
+            aria-label={`${isBookable ? "Book tickets for" : "View details for"} ${movie.title}`}
+            className="flex-1 min-w-0"
+          >
             <Button
               variant={isBookable ? "primary" : "secondary"}
               size="sm"

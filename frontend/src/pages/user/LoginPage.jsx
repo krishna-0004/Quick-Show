@@ -11,8 +11,10 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 const LoginPage = () => {
+  useDocumentTitle("Sign In", "Sign in with Google to book seats and manage your QuickShow tickets.");
   const { user, isAdmin } = useAuth();
   const location = useLocation();
   const redirectFrom = location.state?.from;

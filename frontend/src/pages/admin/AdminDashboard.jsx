@@ -22,6 +22,7 @@ import {
 } from "react-icons/lu";
 import { api } from "../../utils/axios";
 import { formatTo12Hour } from "../../utils/time";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Modal from "../../components/ui/Modal";
@@ -59,6 +60,7 @@ const StatusPill = ({ value }) => {
 };
 
 const AdminDashboard = () => {
+  useDocumentTitle("Admin Dashboard", "QuickShow analytics, schedules, bookings, and revenue.");
   const [activeTab, setActiveTab] = useState("summary");
   const [searchTerm, setSearchTerm] = useState("");
   const [page, setPage] = useState(1);
@@ -68,7 +70,14 @@ const AdminDashboard = () => {
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
   const [users, setUsers] = useState([]);
+  const [totals, setTotals] = useState({
+    schedules: 0,
+    bookings: 0,
+    payments: 0,
+    users: 0,
+  });
   const [loading, setLoading] = useState(true);
+  const [tabLoading, setTabLoading] = useState(false);
 
   const [seatMapModal, setSeatMapModal] = useState(null);
   const [loadingSeatMap, setLoadingSeatMap] = useState(false);
@@ -84,33 +93,62 @@ const AdminDashboard = () => {
 
   useEffect(() => {
     let active = true;
-    const loadAll = async () => {
+    const loadOverview = async () => {
       setLoading(true);
       try {
-        const [sumRes, schRes, bkgRes, payRes, usrRes] = await Promise.all([
+        const [sumRes, schRes] = await Promise.all([
           api.get("/admin/summary"),
-          api.get("/admin/schedules"),
-          api.get("/admin/bookings"),
-          api.get("/admin/payments"),
-          api.get("/admin/users"),
+          api.get("/admin/schedules", { params: { page: 1, limit: PAGE_SIZE } }),
         ]);
         if (!active) return;
         if (sumRes.data?.success) setSummary(sumRes.data.summary);
-        if (schRes.data?.success) setSchedules(schRes.data.schedules || []);
-        if (bkgRes.data?.success) setBookings(bkgRes.data.bookings || []);
-        if (payRes.data?.success) setPayments(payRes.data.payments || []);
-        if (usrRes.data?.success) setUsers(usrRes.data.users || []);
+        if (schRes.data?.success) {
+          setSchedules(schRes.data.schedules || []);
+          setTotals((prev) => ({
+            ...prev,
+            schedules: schRes.data.pagination?.total ?? (schRes.data.schedules || []).length,
+          }));
+        }
       } catch {
         if (active) toast.error("Failed to load dashboard metrics.");
       } finally {
         if (active) setLoading(false);
       }
     };
-    loadAll();
+    loadOverview();
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "summary") return;
+    let active = true;
+    const loadTabPage = async () => {
+      setTabLoading(true);
+      try {
+        const res = await api.get(`/admin/${activeTab}`, {
+          params: { page, limit: PAGE_SIZE },
+        });
+        if (!active || !res.data?.success) return;
+        const rows = res.data[activeTab] || [];
+        const total = res.data.pagination?.total ?? rows.length;
+        if (activeTab === "schedules") setSchedules(rows);
+        if (activeTab === "bookings") setBookings(rows);
+        if (activeTab === "payments") setPayments(rows);
+        if (activeTab === "users") setUsers(rows);
+        setTotals((prev) => ({ ...prev, [activeTab]: total }));
+      } catch {
+        if (active) toast.error(`Failed to load ${activeTab}.`);
+      } finally {
+        if (active) setTabLoading(false);
+      }
+    };
+    loadTabPage();
+    return () => {
+      active = false;
+    };
+  }, [activeTab, page]);
 
   const fetchSeatMapDetails = async (scheduleId) => {
     setLoadingSeatMap(true);
@@ -128,25 +166,14 @@ const AdminDashboard = () => {
     }
   };
 
-  // Real-data charts computed directly from loaded payments & schedules
+  // Real-data charts computed from backend summary & schedule occupancy
   const revenueByDate = useMemo(() => {
-    const map = new Map();
-    for (const p of payments) {
-      if (p.status !== "success" || !p.date) continue;
-      const key = new Date(p.date).toISOString().slice(0, 10);
-      const curr = map.get(key) || { date: key, revenue: 0, count: 0 };
-      curr.revenue += Number(p.amount || 0);
-      curr.count += 1;
-      map.set(key, curr);
-    }
-    return Array.from(map.values())
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(-10)
-      .map((item) => ({
-        ...item,
-        label: item.date.slice(5),
-      }));
-  }, [payments]);
+    const rows = summary?.dailyRevenue || [];
+    return rows.map((item) => ({
+      ...item,
+      label: String(item.date || "").slice(5),
+    }));
+  }, [summary]);
 
   const topShowsOccupancy = useMemo(() => {
     return [...schedules]
@@ -248,8 +275,7 @@ const AdminDashboard = () => {
     [users, needle]
   );
 
-  const slicePage = (list) =>
-    list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const slicePage = (list) => list;
 
   if (loading) {
     return (
@@ -478,7 +504,7 @@ const AdminDashboard = () => {
 
           <TablePagination
             page={page}
-            totalItems={filteredSchedules.length}
+            totalItems={needle ? filteredSchedules.length : totals.schedules}
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
           />
@@ -547,7 +573,7 @@ const AdminDashboard = () => {
 
           <TablePagination
             page={page}
-            totalItems={filteredBookings.length}
+            totalItems={needle ? filteredBookings.length : totals.bookings}
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
           />
@@ -612,7 +638,7 @@ const AdminDashboard = () => {
 
           <TablePagination
             page={page}
-            totalItems={filteredPayments.length}
+            totalItems={needle ? filteredPayments.length : totals.payments}
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
           />
@@ -671,7 +697,7 @@ const AdminDashboard = () => {
 
           <TablePagination
             page={page}
-            totalItems={filteredUsers.length}
+            totalItems={needle ? filteredUsers.length : totals.users}
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
           />
@@ -690,7 +716,7 @@ const AdminDashboard = () => {
             <p className="text-xs text-zinc-400">
               {seatMapModal.date} · {formatTo12Hour(seatMapModal.showTime)}
             </p>
-            {(seatMapModal.categories || []).map((cat) => (
+            {(seatMapModal.seatCategories || seatMapModal.categories || []).map((cat) => (
               <div
                 key={cat.type}
                 className="rounded-xl bg-[#0B0B0F] border border-white/[0.08] p-4 space-y-3"

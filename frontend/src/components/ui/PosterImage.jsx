@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { LuFilm } from "react-icons/lu";
+import { optimizeImageUrl } from "../../utils/movieHelpers";
 
 const PosterImage = ({
   src,
@@ -7,14 +8,17 @@ const PosterImage = ({
   title,
   className = "w-full h-full object-cover",
   priority = false,
+  width = 360,
+  height = 540,
 }) => {
-  const [failed, setFailed] = useState(!src);
+  const optimizedSrc = optimizeImageUrl(src, width);
+  const [failed, setFailed] = useState(!optimizedSrc);
 
   useEffect(() => {
-    setFailed(!src);
-  }, [src]);
+    setFailed(!optimizedSrc);
+  }, [optimizedSrc]);
 
-  if (failed || !src) {
+  if (failed || !optimizedSrc) {
     return (
       <div
         role="img"
@@ -35,10 +39,13 @@ const PosterImage = ({
 
   return (
     <img
-      src={src}
+      src={optimizedSrc}
       alt={alt || title || "Movie poster"}
+      width={width}
+      height={height}
       loading={priority ? "eager" : "lazy"}
-      decoding="async"
+      fetchPriority={priority ? "high" : undefined}
+      decoding={priority ? "sync" : "async"}
       onError={() => setFailed(true)}
       className={className}
     />

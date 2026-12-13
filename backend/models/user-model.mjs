@@ -15,4 +15,6 @@ const userSchema = new mongoose.Schema(
 // userSchema.index({ email: 1}, { unique: true });
 // userSchema.index({ googleId: 1}, { sparse: true });
 
+userSchema.index({ createdAt: -1 });
+
 export const User = mongoose.model("User", userSchema);

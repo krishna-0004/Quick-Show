@@ -1,3 +1,18 @@
+export function optimizeImageUrl(url, width = 480) {
+  if (!url || typeof url !== "string") return url;
+  if (
+    url.includes("res.cloudinary.com") &&
+    url.includes("/image/upload/") &&
+    !url.includes("/image/upload/f_auto")
+  ) {
+    return url.replace(
+      "/image/upload/",
+      `/image/upload/f_auto,q_auto,w_${width},c_limit/`
+    );
+  }
+  return url;
+}
+
 export function formatDuration(minutes) {
   const num = Number(minutes);
   if (!Number.isFinite(num) || num <= 0) return null;

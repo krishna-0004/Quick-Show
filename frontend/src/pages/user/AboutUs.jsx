@@ -14,6 +14,7 @@ import {
 } from "react-icons/lu";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 const STEPS = [
   {
@@ -76,6 +77,10 @@ const TECH_STACK = [
 ];
 
 const AboutUs = () => {
+  useDocumentTitle(
+    "About QuickShow",
+    "Learn how QuickShow delivers real-time atomic seat locking and instant digital cinema passes."
+  );
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-16 space-y-14">
       {/* Hero */}

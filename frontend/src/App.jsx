@@ -6,17 +6,16 @@ import "react-toastify/dist/ReactToastify.css";
 import AdminRoute from "./components/Admin/AdminRoute";
 import DashboardLayout from "./components/Admin/DashboardLayout";
 import Loader from "./components/Loader";
-
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
-import HomePage from "./pages/user/HomePage";
-import BookingPage from "./pages/user/BookingPage";
-import AboutUs from "./pages/user/AboutUs";
-import Contact from "./pages/user/Contact";
-import LoginPage from "./pages/user/LoginPage";
-import NotFoundPage from "./pages/user/NotFoundPage";
 import Footer from "./components/Footer";
 
+const HomePage = lazy(() => import("./pages/user/HomePage"));
+const BookingPage = lazy(() => import("./pages/user/BookingPage"));
+const AboutUs = lazy(() => import("./pages/user/AboutUs"));
+const Contact = lazy(() => import("./pages/user/Contact"));
+const LoginPage = lazy(() => import("./pages/user/LoginPage"));
+const NotFoundPage = lazy(() => import("./pages/user/NotFoundPage"));
 const MyBookings = lazy(() => import("./pages/user/MyBookings"));
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminMovies = lazy(() => import("./pages/admin/AdminMovies"));
@@ -28,7 +27,13 @@ function App() {
     <div className="min-h-screen flex flex-col bg-[#0B0B0F]">
       <Navbar />
       <main className="flex-1">
-        <Suspense fallback={<Loader />}>
+        <Suspense
+          fallback={
+            <div className="min-h-[60vh] flex items-center justify-center">
+              <Loader />
+            </div>
+          }
+        >
           <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/login" element={<LoginPage />} />

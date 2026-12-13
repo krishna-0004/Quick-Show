@@ -14,6 +14,7 @@ import {
 import { api } from "../../utils/axios";
 import { formatTo12Hour } from "../../utils/time";
 import { getYouTubeEmbedUrl } from "../../utils/movieHelpers";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 import { loadRazorpay } from "../../utils/loadRazorpay";
 import { useAuth } from "../../context/AuthContext";
 
@@ -54,6 +55,12 @@ const BookingPage = () => {
   const { user, loading: authLoading } = useAuth();
 
   const [movie, setMovie] = useState(null);
+  useDocumentTitle(
+    movie?.title ? `Book ${movie.title}` : "Select Seats",
+    movie?.title
+      ? `Choose showtime and reserve seats live for ${movie.title} on QuickShow.`
+      : "Select showtime and cinema seats on QuickShow."
+  );
   const [schedules, setSchedules] = useState([]);
   const [loadingPage, setLoadingPage] = useState(true);
   const [fetchError, setFetchError] = useState(null);

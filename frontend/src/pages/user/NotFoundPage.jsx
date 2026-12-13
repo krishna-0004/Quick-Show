@@ -3,8 +3,10 @@ import { Link } from "react-router-dom";
 import { LuArrowLeft, LuFilm } from "react-icons/lu";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 const NotFoundPage = () => {
+  useDocumentTitle("Page Not Found", "The requested page could not be found on QuickShow.");
   return (
     <div className="max-w-lg mx-auto px-4 py-20">
       <Card className="p-8 text-center space-y-4">

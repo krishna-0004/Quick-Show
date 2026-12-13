@@ -105,7 +105,7 @@ export const TimeSelector = ({
                     acc +
                     (Array.isArray(cat.seats)
                       ? cat.seats.filter((s) => !s.isBooked).length
-                      : 0),
+                      : Number(cat.availableSeats || 0)),
                   0
                 )
               : 0;

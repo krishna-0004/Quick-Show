@@ -16,6 +16,7 @@ import {
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 const FAQS = [
   {
@@ -37,6 +38,10 @@ const FAQS = [
 ];
 
 const Contact = () => {
+  useDocumentTitle(
+    "Contact Support",
+    "Get support for bookings, seat holds, and cancellations on QuickShow."
+  );
   const [formData, setFormData] = useState({
     name: "",
     email: "",

@@ -86,7 +86,7 @@ export const getSchedules = async (req, res, next) => {
     const skip = (page - 1) * limit;
 
     const version = await getCacheVersion("schedules");
-    const rawKey = `schedules:v${version}:${stableQueryString({ ...qObj, page, limit })}`;
+    const rawKey = `schedules:list:v${version}:${stableQueryString({ ...qObj, page, limit })}`;
     const cached = await getCachedJson(rawKey);
     if (cached) return res.json(cached);
 
@@ -96,6 +96,7 @@ export const getSchedules = async (req, res, next) => {
 
     const [schedules, total] = await Promise.all([
       Schedule.find(filter)
+        .select("-seatCategories.seats")
         .populate("movieId", "title poster")
         .sort({ date: 1, startTime: 1 })
         .skip(skip)

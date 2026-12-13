@@ -20,9 +20,15 @@ import {
   formatDuration,
   formatReleaseDate,
   getYouTubeEmbedUrl,
+  optimizeImageUrl,
 } from "../../utils/movieHelpers";
+import { useDocumentTitle } from "../../utils/useDocumentTitle";
 
 const HomePage = () => {
+  useDocumentTitle(
+    "Now Showing & Upcoming Movies",
+    "Browse Now Showing and Coming Soon movies, pick seats live, and book cinema tickets with QuickShow."
+  );
   const [searchParams, setSearchParams] = useSearchParams();
   const searchQuery = (searchParams.get("q") || "").trim();
 
@@ -82,6 +88,22 @@ const HomePage = () => {
     ];
     return openFirst.length > 0 ? openFirst : movies.slice(0, 5);
   }, [movies]);
+
+  useEffect(() => {
+    const heroPoster = featuredMovies[0]?.poster?.url;
+    if (!heroPoster) return;
+    const href = optimizeImageUrl(heroPoster, 480);
+    let link = document.querySelector('link[data-qs-hero-preload="true"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "preload";
+      link.as = "image";
+      link.setAttribute("fetchpriority", "high");
+      link.setAttribute("data-qs-hero-preload", "true");
+      document.head.appendChild(link);
+    }
+    link.href = href;
+  }, [featuredMovies]);
 
   const filteredMovies = useMemo(() => {
     const needle = searchQuery.toLowerCase();

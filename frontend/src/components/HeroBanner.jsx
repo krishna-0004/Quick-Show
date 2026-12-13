@@ -13,7 +13,7 @@ import {
 } from "react-icons/lu";
 import Button from "./ui/Button";
 import PosterImage from "./ui/PosterImage";
-import { formatDuration } from "../utils/movieHelpers";
+import { formatDuration, optimizeImageUrl } from "../utils/movieHelpers";
 
 const HeroBanner = ({ movies = [], onOpenDetails }) => {
   const slides = movies.slice(0, 6);
@@ -105,11 +105,19 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
                 >
                   {movie.poster?.url && (
                     <img
-                      src={movie.poster.url}
+                      src={optimizeImageUrl(movie.poster.url, 800)}
                       alt=""
+                      width={800}
+                      height={500}
                       loading={idx === 0 ? "eager" : "lazy"}
-                      className={`w-full h-full object-cover blur-xl transition-transform duration-1000 ease-out ${
-                        isActive ? "scale-110 opacity-40" : "scale-100 opacity-25"
+                      fetchPriority={idx === 0 ? "high" : undefined}
+                      decoding={idx === 0 ? "sync" : "async"}
+                      className={`w-full h-full object-cover blur-xl ${
+                        idx === 0
+                          ? "scale-110 opacity-40"
+                          : `transition-transform duration-1000 ease-out ${
+                              isActive ? "scale-110 opacity-40" : "scale-100 opacity-25"
+                            }`
                       }`}
                     />
                   )}
@@ -119,8 +127,12 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
 
                 {/* Slide Content */}
                 <div
-                  className={`relative z-10 w-full grid grid-cols-1 md:grid-cols-[1fr_auto] items-center gap-8 px-5 pt-7 pb-16 sm:px-10 sm:py-12 lg:px-14 transition-opacity duration-500 ${
-                    isActive ? "opacity-100" : "opacity-60"
+                  className={`relative z-10 w-full grid grid-cols-1 md:grid-cols-[1fr_auto] items-center gap-8 px-5 pt-7 pb-16 sm:px-10 sm:py-12 lg:px-14 ${
+                    idx === 0
+                      ? "opacity-100"
+                      : `transition-opacity duration-500 ${
+                          isActive ? "opacity-100" : "opacity-60"
+                        }`
                   }`}
                 >
                   <div className="space-y-4 sm:space-y-5 max-w-2xl">
@@ -204,6 +216,8 @@ const HeroBanner = ({ movies = [], onOpenDetails }) => {
                         src={movie.poster?.url}
                         alt={`${movie.title} poster`}
                         title={movie.title}
+                        width={480}
+                        height={720}
                         priority={idx === 0}
                       />
                     </Link>

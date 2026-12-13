@@ -243,11 +243,13 @@ export const getUserBookings = async (req, res, next) => {
 
     const [bookings, total] = await Promise.all([
       Booking.find(filter)
+        .select("userId scheduleId category seats amountExpected amountPaid bookingStatus paymentStatus createdAt confirmedAt")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .populate({
           path: "scheduleId",
+          select: "movieId date startTime endTime",
           populate: { path: "movieId", select: "title poster duration language" },
         })
         .lean(),
