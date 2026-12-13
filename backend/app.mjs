@@ -2,6 +2,7 @@ import express from "express";
 import passport from "./config/passport.mjs";
 import { applySecurity, applyInputSanitizers } from "./middlewares/security.mjs";
 import { globalLimiter } from "./middlewares/rateLimit.mjs";
+import { notFoundHandler, errorHandler } from "./middlewares/errorHandler.mjs";
 
 const app = express();
 
@@ -51,5 +52,8 @@ app.use("/api/payment", paymentRouter);
 app.use("/api/admin", adminRouter);
 
 app.get("/", (_req, res) => res.send("Quick Show API 🟢"));
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 export default app;

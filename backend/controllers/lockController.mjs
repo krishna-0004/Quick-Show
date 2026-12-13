@@ -1,6 +1,7 @@
 import { Booking } from "../models/Booking.mjs";
 import { Schedule } from "../models/Schedule.mjs";
 import { lockSeats, checkLockedSeats, unlockSeats } from "../utils/seatLock.mjs";
+import { combineShowDateTime } from "../utils/showTime.mjs";
 import crypto from "crypto";
 
 const CUTOFF_MINUTES = parseInt(process.env.BOOKING_CUTOFF_MINUTES || "90", 10);
@@ -30,9 +31,10 @@ export async function postLock(req, res, next) {
     if (!schedule) return res.status(404).json({ error: "Schedule not found" });
 
     // Compute cutoff
-    const [hh, mm] = schedule.startTime.split(":").map(Number);
-    const showDate = new Date(schedule.date);
-    showDate.setHours(hh, mm, 0, 0);
+    const showDate = combineShowDateTime(schedule.date, schedule.startTime);
+    if (!showDate) {
+      return res.status(400).json({ error: "Invalid schedule showtime" });
+    }
     const cutoff = new Date(showDate.getTime() - CUTOFF_MINUTES * 60 * 1000);
     if (Date.now() > cutoff.getTime()) {
       return res.status(403).json({ error: "Booking closed for this show (cutoff passed)" });

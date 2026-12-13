@@ -7,6 +7,7 @@ import {
   getMovies,
   getMovieById,
 } from "../controllers/movieController.mjs";
+import { getMovieReviews, upsertMovieReview } from "../controllers/reviewController.mjs";
 
 import { requireAuth, requireRole } from "../middlewares/auth.mjs";
 import { createLimiter, parseRateLimitNumber } from "../middlewares/rateLimit.mjs";
@@ -28,7 +29,19 @@ const movieQuerySchema = z.object({
   language: z.string().trim().max(50).optional(),
   genre: z.string().trim().max(50).optional(),
   q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
   _bench: z.string().max(20).optional(),
+});
+
+const reviewQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+const reviewBodySchema = z.object({
+  rating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).optional(),
 });
 
 const optionalDuration = z.preprocess(
@@ -64,6 +77,18 @@ const movieBodySchema = z.object({
 const updateMovieBodySchema = movieBodySchema.partial();
 
 router.get("/", movieLimiter, validate({ query: movieQuerySchema }), getMovies);
+router.get(
+  "/:id/reviews",
+  movieLimiter,
+  validate({ params: movieIdParams, query: reviewQuerySchema }),
+  getMovieReviews
+);
+router.post(
+  "/:id/reviews",
+  requireAuth,
+  validate({ params: movieIdParams, body: reviewBodySchema }),
+  upsertMovieReview
+);
 router.get("/:id", movieLimiter, validate({ params: movieIdParams }), getMovieById);
 
 router.post("/", requireAuth, requireRole("admin"), validate({ body: movieBodySchema }), addMovie);
